@@ -37,6 +37,7 @@ noscript{position:fixed;inset:0;display:flex;align-items:center;justify-content:
 </head>
 <body>
 <canvas id="v" aria-label="Le Clos des Wheeks, un refuge pour cochons d’Inde"></canvas>
+<div id="sr" role="status" aria-live="polite" style="position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden"></div>
 <div id="err"><div>Un petit souci technique est survenu.<br>Votre partie est sauvegardée.</div><button onclick="location.reload()">Recharger</button></div>
 <noscript>Le Clos des Wheeks a besoin de JavaScript pour s’afficher.</noscript>
 <script>
@@ -350,9 +351,13 @@ const FONT = (function () {
   function wrap(str, maxW) {
     const words = str.split(' '), lines = [];
     let cur = '';
-    for (const w of words) {
+    for (let w of words) {
       const t = cur ? cur + ' ' + w : w;
-      if (width(t) <= maxW || !cur) cur = t; else { lines.push(cur); cur = w; }
+      if (width(t) <= maxW) { cur = t; continue; }
+      if (cur) { lines.push(cur); cur = ''; }
+      // un mot plus large qu'une ligne entière : on le coupe avec un tiret plutôt que de le laisser déborder
+      while (width(w) > maxW && w.length > 2) { let k = w.length - 1; while (k > 1 && width(w.slice(0, k) + '-') > maxW) k--; lines.push(w.slice(0, k) + '-'); w = w.slice(k); }
+      cur = w;
     }
     if (cur) lines.push(cur);
     return lines;
@@ -477,10 +482,13 @@ const ICON = {
   sunrise: ['...#...', '.#.#.#.', '..###..', '#######'],
   moon: ['..###.', '.##...', '##....', '##....', '.##..#', '..###.'],
   drop: ['..#..', '..#..', '.###.', '#####', '#####', '.###.'],
+  cloud: ['..###..', '.#####.', '#######', '#######', '.#####.'],
+  flake: ['#.#.#', '.###.', '#####', '.###.', '#.#.#'],
   lock: ['.###.', '#...#', '#####', '##.##', '#####'],
   left: ['..#', '.##', '###', '.##', '..#'],
   right: ['#..', '##.', '###', '##.', '#..'],
-  plus: ['..#..', '..#..', '#####', '..#..', '..#..']
+  plus: ['..#..', '..#..', '#####', '..#..', '..#..'],
+  cross: ['#...#', '.#.#.', '..#..', '.#.#.', '#...#']
 };
 function icon(ctx, name, x, y, ci, ci2) {
   const rows = ICON[name];
@@ -1865,6 +1873,7 @@ const AUD = {
   },
   // « wheek » : sifflement qui monte vers 2-3 kHz, souvent doublé
   wheek(pig, vol, x) {
+    if (typeof Ties !== 'undefined') Ties.hear('wheek');
     if (!this.can()) return;
     const v = this.pv(pig), rep = v.rep + (Math.random() < 0.3 ? 1 : 0);
     let t = 0;
@@ -1878,6 +1887,7 @@ const AUD = {
   },
   // ronronnement : fondamentale grave, impulsions de ~50 ms à 13-18 Hz
   purr(pig, dur, vol, x) {
+    if (typeof Ties !== 'undefined') Ties.hear('ronron');
     if (!this.can()) return;
     try {
       const v = this.pv(pig), c = this.ctx, t0 = c.currentTime, T = 1 / v.purrRate, n = Math.max(4, Math.floor(dur / T)), out = this.dest(x);
@@ -1895,11 +1905,12 @@ const AUD = {
   },
   // « chut » : deux ou trois impulsions graves
   chut(pig, x) {
+    if (typeof Ties !== 'undefined') Ties.hear('chut');
     if (!this.can()) return;
     const v = this.pv(pig), n = 2 + ((Math.random() * 2) | 0);
     for (let i = 0; i < n; i++) this.voice({ x: x, delay: i * 0.12, dur: 0.08, vol: 0.05, att: 0.01, hold: 0.3, pts: [[0, v.chutF], [1, v.chutF * (1.15 + Math.random() * 0.15)]], res: 1100, resG: 8, lp: 3500, breath: 0.5 });
   },
-  squeak(x) { this.voice({ x: x, dur: 0.11, vol: 0.04, att: 0.012, hold: 0.5, pts: [[0, 1050], [1, 1900]], res: 1900, breath: 0.2 }); },
+  squeak(x) { if (typeof Ties !== 'undefined') Ties.hear('couin'); this.voice({ x: x, dur: 0.11, vol: 0.04, att: 0.012, hold: 0.5, pts: [[0, 1050], [1, 1900]], res: 1900, breath: 0.2 }); },
   // pas sur l'herbe, impact de pattes
   step(x, k) { this.nz({ x: x, f: 700, q: 0.7, type: 'lowpass', dur: 0.04, vol: 0.04 * (k || 1) }); this.nz({ x: x, f: 3200, q: 0.8, type: 'highpass', dur: 0.05, vol: 0.01 * (k || 1) }); },
   thump(x, k) { this.tone({ f0: 130, f1: 62, dur: 0.09, vol: 0.06 * (k || 1) }); this.nz({ x: x, f: 900, q: 0.7, type: 'lowpass', dur: 0.05, vol: 0.03 * (k || 1) }); },
@@ -1938,7 +1949,7 @@ const AUD = {
   sweep(x) { this.nz({ x: x, f: 1400, q: 0.5, dur: 0.2, vol: 0.05, att: 0.07 }); this.nz({ x: x, f: 3000, type: 'highpass', dur: 0.1, vol: 0.014, att: 0.04 }); },
   ploc(x) { this.tone({ f0: 700 + Math.random() * 90, f1: 360, dur: 0.05, vol: 0.03 }); },
   bounce(x, k) { k = k || 1; this.tone({ f0: 340, f1: 170, dur: 0.1, vol: 0.055 * k, type: 'triangle' }); this.nz({ x: x, f: 600, q: 0.7, type: 'lowpass', dur: 0.05, vol: 0.03 * k }); },
-  boude(pig, x) { this.nz({ x: x, f: 1200, q: 0.6, dur: 0.32, vol: 0.05, att: 0.05 }); const v = this.pv(pig); this.voice({ x: x, delay: 0.05, dur: 0.18, vol: 0.03, att: 0.02, hold: 0.4, pts: [[0, v.f0 * 0.7], [1, v.f0 * 0.5]], res: 900, breath: 0.5, lp: 3000 }); },
+  boude(pig, x) { if (typeof Ties !== 'undefined') Ties.hear('grince'); this.nz({ x: x, f: 1200, q: 0.6, dur: 0.32, vol: 0.05, att: 0.05 }); const v = this.pv(pig); this.voice({ x: x, delay: 0.05, dur: 0.18, vol: 0.03, att: 0.02, hold: 0.4, pts: [[0, v.f0 * 0.7], [1, v.f0 * 0.5]], res: 900, breath: 0.5, lp: 3000 }); },
   tink(n) { const f = this.freq(n, 0); this.tone({ f0: f, dur: 0.16, vol: 0.045, att: 0.004 }); this.tone({ f0: f * 2, dur: 0.08, vol: 0.015 }); },
   combo(n) { this.note(n + 2, 0.8, 0, 0); this.note(n + 4, 0.7, 0.07, 0); },
   fanfare() { [0, 2, 4, 7, 9, 12].forEach((s, i) => this.note(s + 1, 0.8, i * 0.09, 0)); },
@@ -1995,6 +2006,10 @@ const AUD = {
     const k = Access.calm ? 1.6 : 1; // mode calme : oiseaux et grillons plus rares
     if (!Access.amb) { this.birdT = 4; return; }
     if (ph === 2) { this.birdT = (2 + Math.random() * 4) * k; this.cricket(); }
+    else if (typeof Weather !== 'undefined' && Weather.raining()) { // sous la pluie, plus d'oiseaux : un crépitement très doux
+      const snow = Weather.kind(GAME.state) === 'neige'; this.birdT = (snow ? 1.4 : 0.22 + Math.random() * 0.3) * (Access.calm ? 2.5 : 1);
+      if (!snow) this.nz({ f: 4200 + Math.random() * 3000, q: 0.7, vol: 0.011, dur: 0.09, att: 0.01 });
+    }
     else { this.birdT = (ph === 0 ? 3.5 + Math.random() * 7 : 6 + Math.random() * 10) * k; this.chirp(); }
   }
 };
@@ -2068,7 +2083,8 @@ function entEnter(e, env) {
 
 function pickSpot(e, env, list) {
   const free = list.filter(s => env.ents.every(o => o === e || (Math.hypot(o.x - s.x, o.y - s.y) > 16 && !(o.spot === s && o.st !== 'idle'))));
-  return free.length ? pick(e.rng, free) : null;
+  const fs = free.length && typeof Ties !== 'undefined' ? Ties.preferSpot(e, env, free) : null; // un coin tout près d'un ami, quand il y en a un
+  return fs || (free.length ? pick(e.rng, free) : null);
 }
 function nearestButterfly(e, r) {
   let best = null, bd = r;
@@ -2090,12 +2106,26 @@ function entDecide(e, env) {
   const pm = Coin.pref(e.pig); if (Coin.count(pm)) w.corner = (Coin.list().some(c => c.mood === pm) ? 5.5 : 4) * clamp(since('corner') / 30, 0.25, 1);
   if (q.indexOf('papillon') >= 0 && BFLY.list.length) w.look *= 2.4;
   if (q.indexOf('tas') >= 0 && otherEnts(e, env).some(o => o.st === 'sleep')) w.rest *= 4;
+  if (typeof Ties !== 'undefined') {
+    if (Ties.friendAsleep(e, env)) w.rest *= 2.2; // un ami dort : l'envie de s'y blottir
+    if (GAME.state && Ties.missing(e.pig, GAME.state.day)) { w.fence *= 2.5; w.look *= 1.6; w.rest *= 0.8; w.popcorn *= 0.5; } // il cherche son ami parti
+  }
   if (q.indexOf('jardinier') >= 0) w.garden = 3 * clamp(since('garden') / 50, 0.1, 1);
   if (q.indexOf('menton') >= 0) w.chin = 2.6 * clamp(since('chin') / 50, 0.1, 1);
   if (q.indexOf('ombre') >= 0) w.shadow = 1.1 * clamp(since('shadow') / 60, 0.05, 1);
   if (q.indexOf('tunnel') >= 0 && tunnelDecos().length) w.tunnel = 3 * clamp(since('tunnel') / 70, 0.1, 1);
   const pw = PHASE_W[GAME.state ? GAME.state.phase | 0 : 0] || {}; for (const k in pw) if (w[k] != null) w[k] *= pw[k]; // le soir, tout s'apaise
+  if (typeof Weather !== 'undefined' && GAME.state) { // pluie, neige ou grand soleil : on cherche un abri, sauf les plus joueurs
+    const need = Weather.need(GAME.state);
+    if (need && Weather.shelters(env.world).length) {
+      const base = { timide: 5, gourmand: 3, calin: 3.5, bavard: 2.2, curieux: 1.4, sportif: 0.7 }[e.char] || 2;
+      w.shelter = base * (need === 'ombre' ? 0.7 : 1) * clamp(since('shelter') / 28, 0.12, 1.3);
+      if (need === 'abri' && (e.char === 'sportif' || e.char === 'curieux')) { w.popcorn *= 1.5; w.wander *= 1.2; } // la pluie, ça amuse
+      if (need === 'abri' && e.char !== 'sportif') w.wander *= 0.75;
+    }
+  }
   if (w[e.lastAct]) w[e.lastAct] *= 0.3;
+  if (typeof Plat !== 'undefined') { const pw = Plat.weight(e); if (pw) w.plat = pw; } // le plat du jour est servi : on y va d'abord
   const act = wpick(e.rng, w);
   e.lastAct = act;
   if (!entStart(e, env, act)) entStart(e, env, 'wander');
@@ -2103,14 +2133,25 @@ function entDecide(e, env) {
 function entStart(e, env, act) {
   const W = env.world, others = otherEnts(e, env);
   switch (act) {
-    case 'wander': { const p = randomFreePoint(W, e.rng, e, 28, 130); entGo(e, env, p.x, p.y, { st: 'idle', dur: 0.8 + e.rng() * 2.4 }); return true; }
-    case 'eat': { const s = pickSpot(e, env, W.spots.eat); if (!s) return false; e.spot = s; entGo(e, env, s.x, s.y, { st: 'eat', dur: 4.5 + e.rng() * 4, face: s.face, spot: s, calm: false, lastBite: false }); return true; }
+    case 'wander': { const nf = typeof Ties !== 'undefined' && e.rng() < 0.35 ? Ties.nearFriend(e, env) : null, p = nf || randomFreePoint(W, e.rng, e, 28, 130); entGo(e, env, p.x, p.y, { st: 'idle', dur: 0.8 + e.rng() * 2.4 }); return true; }
+    case 'eat': { const s = pickSpot(e, env, W.spots.eat.concat(typeof Hay !== 'undefined' ? Hay.spots() : [])); if (!s) return false; e.spot = s; entGo(e, env, s.x, s.y, { st: 'eat', dur: 4.5 + e.rng() * 4, face: s.face, spot: s, calm: false, lastBite: false }); return true; }
+    case 'plat': { const s = pickSpot(e, env, Plat.spots(W)); if (!s) return false; e.spot = s; entGo(e, env, s.x, s.y, { st: 'eat', dur: 3.6 + e.rng() * 1.6, face: s.face, spot: s, calm: true, lastBite: true }); return true; }
     case 'garden': { const s = pickSpot(e, env, W.spots.garden); if (!s) return false; e.spot = s; entGo(e, env, s.x, s.y, { st: 'sniff', dur: 3.4 + e.rng() * 1.6, face: s.face, spot: s }); e.done.garden = env.time; return true; }
     case 'drink': { const s = pickSpot(e, env, W.spots.drink.concat(Deco.spots('drink'))); if (!s) return false; e.spot = s; entGo(e, env, s.x, s.y, { st: 'drink', dur: 3 + e.rng() * 2, face: s.face, spot: s }); return true; }
     case 'fence': { const s = pickSpot(e, env, W.spots.fence); if (!s) return false; e.spot = s; entGo(e, env, s.x, s.y, { st: 'nibble', dur: 3.6 + e.rng() * 2, face: s.face, spot: s }); return true; }
+    case 'shelter': {
+      const s = pickSpot(e, env, Weather.shelters(W)); if (!s) return false;
+      e.spot = s; e.done.shelter = env.time;
+      entGo(e, env, s.x, s.y, { st: 'idle', dur: 6 + e.rng() * 5, face: s.face, spot: s }); return true;
+    }
     case 'rest': {
       let s = null;
       if (hasQ(e, 'tas')) { const o = others.find(z => z.st === 'sleep'); if (o) { s = { x: clamp(o.x + (o.x < 88 ? 22 : -22), 28, 148), y: o.y + 2, face: o.face }; if (navBlockedAt(W.nav, s.x, s.y)) s = null; } }
+      if (!s && typeof Ties !== 'undefined') { // se blottir près d'un ami qui dort
+        const f = Ties.friendAsleep(e, env);
+        if (f && e.rng() < [0, 0, 0.55, 0.7, 0.85][f.lv]) { const o = f.o; s = { x: clamp(o.x + (o.x < 88 ? 22 : -22), 28, 148), y: clamp(o.y + 2 + (e.rng() - 0.5) * 6, 82, 270), face: o.face }; if (navBlockedAt(W.nav, s.x, s.y)) s = null; }
+      }
+      if (!s && typeof Weather !== 'undefined' && GAME.state && Weather.need(GAME.state) && e.rng() < 0.7) s = pickSpot(e, env, Weather.shelters(W)); // on fait la sieste à l'abri
       if (!s) s = pickSpot(e, env, W.spots.rest.filter(s => !navBlockedAt(W.nav, s.x, s.y)).concat(W.spots.door, Deco.spots('nap')));
       if (!s) return false;
       const sd = 9 + e.rng() * 9, next = hasQ(e, 'orteils') ? { st: 'count', dur: 3.1, sleepDur: sd } : hasQ(e, 'tourne3') ? { st: 'turn3', dur: 3, sleepDur: sd } : { st: 'sleep', dur: sd };
@@ -2147,8 +2188,9 @@ function entStart(e, env, act) {
       entGo(e, env, ax, ty, { st: 'tunnel', dur: 60, tn: { cx: d.x, ax: ax, bx: bx, y: ty }, ph: 0, face: -1 }); return true;
     }
     case 'greet': {
-      const o = others.find(z => ['idle', 'walk', 'look'].indexOf(z.st) >= 0 && (z.st !== 'walk' || !z.then || z.then.st === 'idle'));
-      if (!o) return false;
+      const cand = others.filter(z => ['idle', 'walk', 'look'].indexOf(z.st) >= 0 && (z.st !== 'walk' || !z.then || z.then.st === 'idle'));
+      if (!cand.length) return false;
+      const o = typeof Ties !== 'undefined' ? Ties.pickCompany(e, cand) : cand[0]; // on va plus volontiers saluer un ami
       const side = e.x < o.x ? -1 : 1, tx = clamp(o.x + side * 19, 28, 148), ty = clamp(o.y, 82, 270);
       entGo(e, env, tx, ty, { st: 'greet', dur: 2.6 + e.rng(), face: -side, other: o.id }); return true;
     }
@@ -2224,6 +2266,7 @@ function entUpdate(e, dt, env) {
       }
       if (sw === 'foin' && hasQ(e, 'joues') && !(e.cheek > 0) && e.t > e.dur * 0.55) e.cheek = 8; // le foin file dans les joues
       if (e.t >= e.dur) {
+        if (sw === 'plat') Plat.ate(e);
         if (sw === 'foin' && hasQ(e, 'dernier') && !e.lastBite) { e.lastBite = true; entSet(e, 'savour', 3.2); FX.spark(e.x + e.face * 17, e.y - 8); break; } // un dernier brin, gardé pour la fin
         if (sw === 'gamelle' && hasQ(e, 'gamelle')) { e.done.eat = T; entSet(e, 'push', 1.8); break; }
         entEat(e, env);
@@ -2430,7 +2473,7 @@ const entInTunnel = e => e.st === 'tunnel' && e.tn && Math.abs(e.x - e.tn.cx) < 
 
 /* ---- 09_save.js ---- */
 /* ==== 09 · sauvegarde : navigateur d'abord, mémoire de secours, copie dans le compte si la page y a accès ==== */
-const SAVE_VERSION = 7;
+const SAVE_VERSION = 10;
 
 function sanitizePig(p) {
   if (!p || typeof p !== 'object' || !p.genes || typeof p.genes !== 'object') return null;
@@ -2452,6 +2495,11 @@ function sanitizePig(p) {
     ss: { p: clamp((p.ss && p.ss.p) | 0, 0, 9999), c: clamp((p.ss && p.ss.c) | 0, 0, 9999), b: clamp((p.ss && p.ss.b) | 0, 0, 9999) }
   };
   if (typeof p.mut === 'string' && MUT[p.mut]) q.mut = p.mut;
+  if (Array.isArray(p.wt)) { const w = p.wt.filter(r => Array.isArray(r) && (r[0] | 0) >= 0 && (r[1] | 0) >= 20 && (r[1] | 0) <= 9999).map(r => [clamp(r[0] | 0, 0, 999999), clamp(r[1] | 0, 20, 9999)]).slice(-14); if (w.length) q.wt = w; } // pesées : [jour, grammes]
+  if ((p.wm | 0) > 0) q.wm = clamp(p.wm | 0, 0, 15); // étapes de pesée déjà fêtées
+  if (typeof p.nl === 'number' && isFinite(p.nl)) q.nl = clamp(p.nl | 0, -9999, 999999); // jour du dernier soin des pattes
+  if (p.hk === true) q.hk = true; // son foin préféré est découvert
+  if (p.miss && typeof p.miss === 'object' && typeof p.miss.n === 'string' && p.miss.n.length) q.miss = { n: p.miss.n.slice(0, 20), d: clamp(p.miss.d | 0, 0, 999999999), w: clamp(p.miss.w | 0, 2, 4) }; // l'ami parti qui lui manque
   return q;
 }
 const strN = (s, d, n) => (typeof s === 'string' && s.length ? s.slice(0, n) : d);
@@ -2573,6 +2621,43 @@ function sanitizeChamps(o) { // le meilleur cochon de chaque saison
   for (const k of SEASON_KEYS) { const r = o[k], kk = r && typeof r === 'object' ? sanitizeKeys4(r.k) : null; if (kk) out[k] = { m: clamp(r.m | 0, 0, 3), cat: CONTEST.some(c => c.k === r.cat) ? r.cat : 'beau', y: clamp(r.y | 0, 1, 9999), n: strN(r.n, 'Sans-nom', 20), s: (r.s >>> 0) || 1, k: kk }; }
   return out;
 }
+function sanitizeTies(o, ids) { // les liens : [points, sieste, gamelle, jeux] par couple de cochons qui sont encore là
+  const out = {}; if (!o || typeof o !== 'object') return out;
+  const rows = [];
+  for (const k of Object.keys(o).slice(0, 400)) {
+    const ab = k.split('|'), r = o[k]; if (ab.length !== 2 || ab[0] >= ab[1] || !ids[ab[0]] || !ids[ab[1]] || !Array.isArray(r) || r.length !== 4) continue;
+    const v = r.map(x => (isFinite(x) ? clamp(Math.round(+x * 10) / 10, 0, 99999) : 0)); if (v[0] <= 0) continue;
+    rows.push([k, v]);
+  }
+  rows.sort((a, b) => b[1][0] - a[1][0]); rows.slice(0, 80).forEach(r => { out[r[0]] = r[1]; });
+  return out;
+}
+function sanitizeHay(o) { // le foin en réserve (poignées par sorte), le choix du joueur, « a déjà acheté »
+  const out = { s: {}, u: 'varie', b: 0 }; if (!o || typeof o !== 'object') return out;
+  let t = 0;
+  if (o.s && typeof o.s === 'object') for (const k of HAY_BUY) { const n = Math.min(clamp(o.s[k] | 0, 0, HAY_CAP_RACK), HAY_CAP_RACK - t); if (n > 0) { out.s[k] = n; t += n; } }
+  out.u = (o.u === 'varie' || HAY_BUY.indexOf(o.u) >= 0) ? o.u : 'varie'; out.b = o.b ? 1 : 0;
+  return out;
+}
+function sanitizePlat(o, st) { // l'atelier du plat : le jour du dernier plat, le plat du jour (s'il est encore d'actualité), le carnet de recettes
+  const out = { d: -1, cur: null, book: {} }; if (!o || typeof o !== 'object') return out;
+  out.d = Number.isFinite(+o.d) ? clamp(o.d | 0, -1, 99999) : -1;
+  if (o.book && typeof o.book === 'object') PLAT_RECIPES.forEach(r => { const n = clamp(o.book[r.id] | 0, 0, 999); if (n > 0) out.book[r.id] = n; });
+  const c = o.cur;
+  if (c && typeof c === 'object' && st && (c.d | 0) === st.day && Array.isArray(c.ing) && c.ing.length === 3 && c.ing.every(v => VEG.indexOf(v) >= 0) && new Set(c.ing).size === 3 && Array.isArray(c.arr) && c.arr.length === 3) {
+    const rx = PLAT_PLATE.rx, ry = PLAT_PLATE.ry, num = (v, m) => clamp(Math.round(+v) || 0, -m, m);
+    out.cur = { d: st.day, ing: c.ing.slice(), lv: clamp(c.lv | 0, 1, 3), rid: Plat.recipe(c.ing).id, arr: c.arr.map(a => [num(a && a[0], rx), num(a && a[1], ry)]),
+      gk: PLAT_GARN.indexOf(c.gk) >= 0 ? c.gk : null, gx: num(c.gx, rx), gy: num(c.gy, ry), eaten: [], done: !!c.done };
+    if (Array.isArray(c.eaten)) c.eaten.slice(0, 40).forEach(id => { if (typeof id === 'string' && id.length <= 40 && out.cur.eaten.indexOf(id) < 0) out.cur.eaten.push(id); });
+    if (!out.cur.gk) { out.cur.gx = 0; out.cur.gy = 0; }
+  }
+  return out;
+}
+function sanitizeVoix(o) { // combien de fois chaque voix a été entendue
+  const out = {}; if (!o || typeof o !== 'object') return out;
+  for (const k of VOICE_KEYS) if (isFinite(o[k]) && o[k] > 0) out[k] = clamp(o[k] | 0, 1, 99);
+  return out;
+}
 function sanitizeAmb(o) { // les coins déjà formés (un cadeau par esprit)
   const r = {}; if (o && typeof o === 'object') for (const m of MOODS) if (o[m] != null) r[m] = clamp(o[m] | 0, 0, 99999); return r;
 }
@@ -2618,6 +2703,10 @@ function sanitizeState(o) {
     for (const p of st.pigs) { p.born = st.day - (10 + hash32(p.id) % 14); p.age = ageForDays(st.day - p.born); }
   }
   for (const p of st.pigs) p.age = ageForDays(st.day - p.born); // l'âge se déduit toujours de la date de naissance
+  { const ids = {}; st.pigs.forEach(p => { ids[p.id] = 1; }); if (st.nursery) st.nursery.pigs.forEach(p => { ids[p.id] = 1; }); st.ties = sanitizeTies(o.ties, ids); }
+  st.voix = sanitizeVoix(o.voix);
+  st.hay = sanitizeHay(o.hay);
+  st.plat = sanitizePlat(o.plat, st);
   st.care = sanitizeCare(o.care, st.pigs); // absent ou illisible : recréé au démarrage pour la journée en cours
   return st;
 }
@@ -2638,7 +2727,7 @@ const Save = {
   fresh() {
     const rng = mulberry32(((Date.now() & 0xffffff) ^ ((Math.random() * 4294967295) >>> 0)) >>> 0);
     return { v: SAVE_VERSION, created: Date.now(), saved: 0, play: 0, season: 'printemps', day: 1, settings: { sound: true, curieux: false }, seed: (rng() * 4294967295) | 0, pigs: makeStarters(rng), hearts: 0, hints: {}, care: null, phase: 0, clover: 0, repLv: 0, plots: sanitizePlots(null), seedx: [], inv: {}, deco: [], mail: null,
-      nursery: null, book: {}, reqs: [], reqLast: 0, gone: [], cards: [], adopted: 0, arrLast: 0, sea: null, hall: [], accs: [], golds: 0, muts: {}, champs: {}, evs: {}, amb: {}, cfl: 0 };
+      nursery: null, book: {}, reqs: [], reqLast: 0, gone: [], cards: [], adopted: 0, arrLast: 0, sea: null, hall: [], accs: [], golds: 0, muts: {}, champs: {}, evs: {}, amb: {}, cfl: 0, ties: {}, voix: {}, hay: { s: {}, u: 'varie', b: 0 }, plat: { d: -1, cur: null, book: {} } };
   },
   load() {
     this.ls = this.probe(); this.mode = this.ls ? 'navigateur' : 'mémoire';
@@ -2830,11 +2919,14 @@ const CSP = (function () {
       E(x, 3.5, 3.5, 3.5, 3.5, 15); E(x, 3.5, 3.5, 2.8, 2.8, 16); P(x, 2, 1, 17); P(x, 3, 1, 17);
       if (f) { L(x, 1, 4, 5, 2, 15); L(x, 2, 5, 5, 4, 17); } else { L(x, 1, 2, 5, 4, 15); L(x, 2, 1, 4, 5, 15); P(x, 4, 2, 17); }
     }));
-    c.hay = bake(15, 8, x => {
+    const mkHay = (strand, dots) => bake(15, 8, x => { // un petit tas de foin ; chaque sorte a sa teinte (brins, petites fleurs)
       E(x, 7.5, 5.2, 7, 2.8, 16); E(x, 7.5, 4.4, 6.2, 2.4, 17);
-      [[2, 3], [4, 2], [7, 1], [10, 2], [12, 3], [6, 4], [9, 4], [3, 5], [11, 5]].forEach(p => { L(x, p[0], p[1], p[0] + 1, p[1] - 1, 29); });
+      [[2, 3], [4, 2], [7, 1], [10, 2], [12, 3], [6, 4], [9, 4], [3, 5], [11, 5]].forEach((p, i) => { L(x, p[0], p[1], p[0] + 1, p[1] - 1, i % 3 === 1 && strand !== 29 ? strand : 29); });
       [[3, 4], [8, 3], [11, 4], [5, 5]].forEach(p => P(x, p[0], p[1], 15));
+      if (dots) [[4, 2], [9, 1], [12, 3], [7, 4]].forEach((p, i) => P(x, p[0], p[1], dots[i % dots.length]));
     });
+    c.hay = mkHay(29, null);
+    c.hayK = {}; Object.keys(HAY).forEach(k => { c.hayK[k] = mkHay(HAY[k].strand, HAY[k].dots || null); });
     return c;
   }
   return () => cache || (cache = build());
@@ -3038,9 +3130,10 @@ const Care = {
     else if (kind === 'veg') this.openTray(e);
     else { nd.pulse = 1.8; AUD.pop(); UI.toast('Une bulle !', NEEDS[k].hint, 'info'); if (k !== 'litiere') this.freeze(e); }
   },
+  hayArt(k) { const s = CSP(); return s.hayK[k] || s.hay; },
   startHay(e) {
-    const h = { x: e.x + e.face * 17, y: e.y + 1, t: 0, o: e }; this.hays.push(h);
-    this.enter(e, { kind: 'hay', t: 0, hay: h }); AUD.rustle(e.x); AUD.pop();
+    const r = Hay.serve(e), h = { x: e.x + e.face * 17, y: e.y + 1, t: 0, o: e, k: r.k }; this.hays.push(h);
+    this.enter(e, { kind: 'hay', t: 0, hay: h, r: r }); AUD.rustle(e.x); AUD.pop();
   },
   startPlay(e) {
     const f = e.face, b = { x: e.x + f * 19, y: e.y + 1, vx: f * 62, vy: (e.rng() - 0.5) * 50, z: 0, vz: 70, o: e, hits: 0, cool: 0.5, t: 0, f: 0 };
@@ -3110,6 +3203,7 @@ const Care = {
     this.pend = null; this.drag = null; this.swallow = false; this.ptr = { x: x, y: y };
     if (UI.place) return y >= HUD_H && y < BAR_Y ? Deco.press(x, y) : false; // pose d'un objet : le doigt le fait glisser
     if (UI.photo) return y >= HUD_H && y < BAR_Y ? Photo.press(x, y) : false; // viseur : le doigt déplace le cadre
+    if (UI.plat) return Plat.press(x, y); // l'atelier du plat : laver, couper, dresser, décorer
     if (!this.active() || y < HUD_H || y >= BAR_Y || UI.toastAt(x, y)) return false;
     if (this.tray) {
       const g = this.trayGeom(), i = g.rows.findIndex(r => this.inBox(r, x, y));
@@ -3126,7 +3220,7 @@ const Care = {
     return false;
   },
   move(x, y) {
-    this.ptr = { x: x, y: y }; if (UI.place) { Deco.move(x, y); return; } if (UI.photo) { Photo.move(x, y); return; } const p = this.pend; if (!p || !this.active()) return;
+    this.ptr = { x: x, y: y }; if (UI.place) { Deco.move(x, y); return; } if (UI.photo) { Photo.move(x, y); return; } if (UI.plat) { Plat.move(x, y); return; } const p = this.pend; if (!p || !this.active()) return;
     if (p.kind === 'stroke') {
       const e = p.e, k = e.nd && NEEDS[e.nd.k].kind === 'stroke' ? e.nd.k : null;
       if (!p.moved && Math.hypot(x - p.x0, y - p.y0) > 4) { p.moved = true; this.freeze(e); }
@@ -3143,6 +3237,7 @@ const Care = {
   release(x, y) { // vrai = le geste a été traité ici, l'interface n'a rien à faire
     if (UI.place && UI.place.drag) return Deco.release(x, y);
     if (UI.photo && UI.photo.grab) return Photo.release(x, y);
+    if (UI.plat) return Plat.release(x, y);
     const p = this.pend; this.pend = null; this.drag = null;
     if (!p) { const w = this.swallow; this.swallow = false; return w; }
     switch (p.kind) {
@@ -3175,7 +3270,7 @@ const Care = {
           e.pose = 'eat'; const pf = e.f; e.f = (((T - 0.4) / 0.42) | 0) & 1;
           if (e.f !== pf && e.f === 1) { AUD.munch(e.x); if (e.rng() < 0.8) FX.crumbs(mx, e.y - 3, 2, [17, 29, 16]); if (e.rng() < 0.4) AUD.rustle(e.x); }
         }
-        if (T > 3.4) { this.hays = this.hays.filter(h => h !== cp.hay); FX.puff(cp.hay.x, cp.hay.y); this.complete(e, 'foin'); }
+        if (T > 3.4) { this.hays = this.hays.filter(h => h !== cp.hay); FX.puff(cp.hay.x, cp.hay.y); this.complete(e, 'foin', cp.r && cp.r.fav ? { fav: true } : null); Hay.loved(e, cp.r); }
         break;
       }
       case 'veg': this.vegStep(e, cp, env, mx); break;
@@ -3286,6 +3381,8 @@ const Care = {
     const f = this.fade; f.t += dt;
     if (!f.did && f.t >= 0.6) {
       f.did = true; const st = GAME.state;
+      if (typeof Plat !== 'undefined') Plat.night(); // l'assiette du jour est lavée
+      if (typeof Ties !== 'undefined') Ties.night(); // la nuit passée côte à côte compte, avant que le refuge ne se recompose
       if (typeof Garden !== 'undefined') Garden.nextDay(st);
       st.day++; st.phase = 0; Life.dayStart(st); st.care = this.gen(st);
       if (Life.changed) GAME.rebuild(st); // des petits sont nés : le refuge se recompose pendant que l'écran est noir
@@ -3295,7 +3392,7 @@ const Care = {
       if (typeof Backup !== 'undefined') Backup.auto('jour'); // la copie du matin : l'état de la nouvelle journée, avant le moindre toucher
       GAME.ents.forEach(e => { e.hopY = 0; if (e.st === 'care') { e.cp = null; entSet(e, 'idle', 1); } });
       // l'écran « Jour N » reste le temps de lire ses trois lignes ; un toucher le referme plus tôt (après 1,2 s)
-      f.lines = [Season.info(st).name + ' · jour ' + Season.dayIn(st.day) + ' sur ' + SEASON_DAYS].concat(this.packRecap(f.recap || '', 156), ['Les soins du matin commencent']); // le bilan passe à la ligne s'il est long, sans couper un nombre de son unité
+      f.lines = [Season.info(st).name + ' · jour ' + Season.dayIn(st.day) + ' sur ' + SEASON_DAYS + (Weather.tag(st) && FONT.width(Season.info(st).name + ' · jour ' + Season.dayIn(st.day) + ' sur ' + SEASON_DAYS + ' · ' + Weather.tag(st)) <= 156 ? ' · ' + Weather.tag(st) : '')].concat(this.packRecap(f.recap || '', 156), ['Les soins du matin commencent']); // le bilan passe à la ligne s'il est long, sans couper un nombre de son unité
       f.hold = Access.holdSec(f.lines.join('').length);
     }
     if (f.did && f.t >= 0.6 + f.hold + 0.7) { this.fade = null; Life.afterFade(); }
@@ -3319,7 +3416,7 @@ const Care = {
   drawItem(ctx, c) {
     const W = GAME.world, sp = CSP();
     switch (c.t) {
-      case 'hay': { const h = c.o, k = Math.min(1, h.t / 0.3), yy = h.y - (1 - k) * 16; groundShadow(ctx, W, h.x, h.y, 7, 1.8); ctx.drawImage(sp.hay, Math.round(h.x - 7), Math.round(yy - 7)); break; }
+      case 'hay': { const h = c.o, k = Math.min(1, h.t / 0.3), yy = h.y - (1 - k) * 16; groundShadow(ctx, W, h.x, h.y, 7, 1.8); ctx.drawImage(sp.hayK[h.k] || sp.hay, Math.round(h.x - 7), Math.round(yy - 7)); break; }
       case 'pel': { const p = c.o; R(ctx, p.x, p.y, 3, 2, 13); P(ctx, p.x, p.y, 14); break; }
       case 'ball': { const b = c.o; groundShadow(ctx, W, b.x, b.y, 3.6 - Math.min(1.5, b.z * 0.06), 1.3); ctx.drawImage(sp.ball[b.f | 0], Math.round(b.x - 3.5), Math.round(b.y - 6 - b.z)); break; }
       case 'veg': {
@@ -3469,6 +3566,7 @@ const seedName = k => SEEDS[k].name || cap1(k);
 // use : ce que les cochons en font ('nap' sieste, 'popcorn' sauts, 'drink' boire). glow : lumière du soir.
 const DECO = {
   moulinet:    { name: 'Moulinet',      price: 8,  lv: 0, fw: 8,  fh: 5,  block: true,  desc: 'Il tourne au moindre souffle.' },
+  ratelier:    { name: 'Râtelier',      price: 14, lv: 0, fw: 22, fh: 6,  block: true,  desc: 'Une réserve de foin, et de quoi grignoter.', use: 'eat' },
   jardiniere:  { name: 'Jardinière',    price: 10, lv: 0, fw: 18, fh: 6,  block: true,  desc: 'Des fleurs à hauteur de museau.' },
   lanterne:    { name: 'Lanterne',      price: 14, lv: 0, fw: 8,  fh: 5,  block: true,  desc: 'Elle s’allume le soir.', glow: { r: 22, dy: 19 } },
   tapis:       { name: 'Tapis',  price: 12, lv: 0, fw: 26, fh: 12, block: false, desc: 'Parfait pour les popcorns.', use: 'popcorn' },
@@ -3480,7 +3578,8 @@ const DECO = {
   guirlande:   { name: 'Guirlande',     price: 26, lv: 2, fw: 34, fh: 6,  block: true,  desc: 'Des lumières pour le soir.', glow: { r: 12, dy: 14, multi: [-12, 0, 12] } },
   mare:        { name: 'Mare',          price: 40, lv: 3, fw: 30, fh: 14, block: true,  desc: 'Des nénuphars et un peu de ciel.' },
   cabanon:     { name: 'Cabanon',       price: 48, lv: 3, fw: 28, fh: 12, block: true,  desc: 'Une seconde cabane pour la sieste.', use: 'nap' },
-  fontaine:    { name: 'Fontaine',      price: 60, lv: 4, fw: 22, fh: 10, block: true,  desc: 'L’eau y est toujours fraîche.', use: 'drink' }
+  fontaine:    { name: 'Fontaine',      price: 60, lv: 4, fw: 22, fh: 10, block: true,  desc: 'L’eau y est toujours fraîche.', use: 'drink' },
+  abri:        { name: 'Abri',          price: 36, lv: 2, fw: 34, fh: 6,  block: false, desc: 'À l’ombre ou à l’abri de la pluie.', use: 'shelter' }
 };
 const DECO_KEYS = Object.keys(DECO);
 
@@ -3490,7 +3589,9 @@ const HINTS = {
   soir:     { t: 'Le soir', m: 'Tout s’apaise. C’est le bon moment pour observer les petites manies.' },
   potager:  { t: 'Le potager', m: 'Touchez une parcelle vide pour semer. Arrosez chaque jour : la récolte sera plus belle.' },
   recolte:  { t: 'C’est mûr !', m: 'Touchez la plante pour récolter : chaque récolte rapporte des trèfles.' },
-  marche:   { t: 'Le marché', m: 'Les trèfles servent à acheter de quoi décorer le Clos.' },
+  marche:   { t: 'Le marché', m: 'Les trèfles servent à acheter de quoi décorer le Clos, et du foin.' },
+  foinmarche: { t: 'Du foin', m: 'Chaque cochon a son foin préféré : servez-en plusieurs sortes pour le découvrir. Un râtelier agrandit la remise.' },
+  foinvoisin: { t: 'Le foin du voisin', m: 'Plus de foin acheté : le voisin en laisse toujours un peu. Personne ne manque de rien.' },
   poser:    { t: 'Poser un objet', m: 'Faites-le glisser à l’endroit voulu, puis touchez « Poser ». Il ne se pose que là où il y a de la place.' },
   courrier: { t: 'Du courrier !', m: 'La boîte aux lettres a un petit mot pour vous, chaque jour.' },
   paliers:  { t: 'La réputation', m: 'Les cœurs ne se dépensent pas : ils font connaître le Clos et ouvrent de nouvelles portes.' }
@@ -3640,6 +3741,12 @@ const SENIOR_CAP = 6;                            // places du Jardin des Anciens
 Object.assign(HINTS, {
   saison:   { t: 'Les saisons', m: 'Une saison dure 12 jours et se termine par un concours. Trois objectifs vous attendent : menu, « Saison ».' },
   concours: { t: 'Le concours', m: 'On inscrit un cochon par catégorie. Perdre ne coûte rien : chacun repart avec un cadeau.' },
+  plat:     { t: 'L’atelier du plat', m: 'Lavez, coupez, dressez, décorez : un plat pour tout le refuge, une fois par jour. Aucun échec possible.' },
+  liens:    { t: 'Des amitiés', m: 'Ceux qui passent du temps ensemble s’attachent. Voir « Liens » sur une fiche, ou dans le menu.' },
+  balance:  { t: 'La balance', m: 'Un toucher pour peser, quatre pour soigner les pattes. Rien n’est obligatoire, et le poids reste toujours dans la courbe.' },
+  pluie:    { t: 'Il pleut', m: 'Les cochons cherchent un abri, sauf les plus joueurs. La pluie arrose le potager : pas besoin de l’arrosoir.' },
+  neige:    { t: 'Il neige', m: 'Les cochons se blottissent à l’abri. La neige fondue arrose le potager.' },
+  soleil:   { t: 'Grand soleil', m: 'Les cochons cherchent un peu d’ombre. Un abri ou un parasol leur fait plaisir.' },
   habits:   { t: 'Des accessoires', m: 'Ouvrez la fiche d’un cochon, puis « Habits » pour l’habiller.' }
 });
 HINT_KEYS.length = 0; Object.keys(HINTS).forEach(k => HINT_KEYS.push(k));
@@ -3647,7 +3754,7 @@ HINT_KEYS.length = 0; Object.keys(HINTS).forEach(k => HINT_KEYS.push(k));
 // objets offerts par les saisons : ils ne se vendent pas au marché
 Object.assign(DECO, {
   arche:      { name: 'Arche fleurie',  price: 0, lv: 0, fw: 18, fh: 5, block: true, prize: true, desc: 'Le printemps passe dessous.' },
-  parasol:    { name: 'Parasol',        price: 0, lv: 0, fw: 8,  fh: 4, block: true, prize: true, desc: 'Un peu d’ombre pour la sieste.' },
+  parasol:    { name: 'Parasol',        price: 0, lv: 0, fw: 8,  fh: 4, block: true, prize: true, desc: 'Un peu d’ombre pour la sieste.', use: 'shelter' },
   citrouille: { name: 'Citrouille',     price: 0, lv: 0, fw: 12, fh: 6, block: true, prize: true, desc: 'Trop grosse pour être mangée.' },
   bonhomme:   { name: 'Bonhomme de neige', price: 0, lv: 0, fw: 10, fh: 5, block: true, prize: true, desc: 'Il ne fond jamais, par politesse.' }
 });
@@ -3693,9 +3800,9 @@ const MOOD = {
   lumiere: { name: 'Lumières', coin: 'Coin lumières' }
 };
 const MOOD_OF = {
-  jardiniere: 'nature', nichoir: 'nature', epouvantail: 'nature', mare: 'nature', fontaine: 'nature', arche: 'nature',
+  jardiniere: 'nature', ratelier: 'nature', nichoir: 'nature', epouvantail: 'nature', mare: 'nature', fontaine: 'nature', arche: 'nature',
   moulinet: 'jeu', tapis: 'jeu', tunnel: 'jeu', bonhomme: 'jeu',
-  banc: 'repos', hamac: 'repos', cabanon: 'repos', parasol: 'repos',
+  banc: 'repos', hamac: 'repos', cabanon: 'repos', parasol: 'repos', abri: 'repos',
   lanterne: 'lumiere', guirlande: 'lumiere', citrouille: 'lumiere'
 };
 Object.keys(MOOD_OF).forEach(k => { DECO[k].mood = MOOD_OF[k]; });
@@ -3731,6 +3838,10 @@ const Time = {
     if (ph === 0) { // matin : lumière fraîche et un peu voilée, ombres relevées
       const l = 0.12 * s, m = 1 + 0.05 * s;
       return [c[0] * m * (1 - l) + 196 * l, c[1] * m * (1 - l) + 214 * l, c[2] * m * (1 - l) + 238 * l];
+    }
+    if (ph === 3) { // temps gris : couleurs un peu délavées, bleutées
+      const lum = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11, g = 0.42 * s, k = 1 - 0.12 * s;
+      return [(c[0] * (1 - g) + lum * g) * k - 4 * s, (c[1] * (1 - g) + lum * g) * k, (c[2] * (1 - g) + lum * g) * k + 10 * s];
     }
     // soir : lumière basse, un peu plus chaude dans les clairs, un peu plus violette dans les ombres
     const lum = (c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11) / 255, k = 1 - 0.27 * s;
@@ -3812,8 +3923,9 @@ const Time = {
   },
   // dessiné par-dessus le refuge, sous l'interface
   draw(ctx) {
-    const lv = Math.round(this.k * 4);
-    if (this.ph !== 1 && lv > 0) this.grade(ctx, this.ph, lv);
+    const lv = Math.round(this.k * 4), wg = this.ph === 2 ? 0 : Weather.grade(GAME.state);
+    if (wg > 0 && this.ph !== 2) this.grade(ctx, 3, wg); // temps gris : remplace la lumière du matin
+    else if (this.ph !== 1 && lv > 0) this.grade(ctx, this.ph, lv);
     if (this.ph === 2 && this.k > 0.25) {
       const k = this.k;
       // fenêtre et porte de la cabane : une lumière chaude
@@ -3844,13 +3956,15 @@ const Adopt = {
     switch (h.id) {
       case 'ad-close': UI.adopt = null; AUD.back(); break;
       case 'ad-back': if (a.mode === 'confirm' && a.from !== 'card') { a.mode = 'pick'; a.pig = null; } else if (a.mode === 'pick') { a.mode = 'list'; a.req = null; } else UI.adopt = null; AUD.back(); break;
-      case 'ad-for': a.mode = 'pick'; a.req = h.data; AUD.pop(); break;
-      case 'ad-free': a.mode = 'pick'; a.req = null; AUD.pop(); break;
+      case 'ad-for': a.mode = 'pick'; a.req = h.data; a.pg = 0; AUD.pop(); break;
+      case 'ad-free': a.mode = 'pick'; a.req = null; a.pg = 0; AUD.pop(); break;
+      case 'ad-pprev': a.pg = Math.max(0, (a.pg | 0) - 1); AUD.pop(); break;
+      case 'ad-pnext': a.pg = (a.pg | 0) + 1; AUD.pop(); break;
       case 'ad-pig': a.mode = 'confirm'; a.pig = h.data; AUD.pop(); break;
       case 'ad-skip': Life.dismiss(st, h.data); UI.toast('Pas de souci', 'La famille ' + h.data.fam + ' cherchera ailleurs. D’autres demandes viendront.', 'adopt'); AUD.back(); break;
       case 'ad-go': {
         const pig = a.pig, req = a.req, fam = Life.famFor(st, pig, req);
-        if (pig && Life.adopt(st, pig, req)) { UI.adopt = null; AUD.fanfare(); UI.toast(pig.name + ' part en famille', 'Chez la famille ' + fam + '. Vous recevrez de ses nouvelles dans quelques jours.', 'adopt'); }
+        if (pig && Life.adopt(st, pig, req)) { UI.adopt = null; AUD.fanfare(); UI.toast('Départ en famille', pig.name + ' part chez la famille ' + fam + '. Vous recevrez de ses nouvelles dans quelques jours.', 'adopt'); }
         else { UI.adopt = null; }
         break;
       }
@@ -3866,7 +3980,7 @@ const Adopt = {
         const lines = FONT.wrap('La famille ' + r.fam + ' cherche ' + Life.reqDesc(r) + '.', 136), match = this.candidates(st, r);
         let ml = match.length ? 'Convient : ' + match.slice(0, 3).map(p => p.name).join(', ') : 'Personne ne convient.';
         while (FONT.width(ml) > 136 && ml.length > 8) ml = ml.slice(0, -2).replace(/[ ,]+$/, '') + '…';
-        return { r: r, lines: lines, match: match, ml: ml, h: lines.length * 11 + 3 + 11 + 4 + 16 + 8 };
+        return { r: r, lines: lines, match: match, ml: ml, h: lines.length * 11 + 3 + 11 + 4 + 18 + 8 };
       });
       const free = this.candidates(st, null);
       const h = 8 + 12 + 6 + (blocks.length ? blocks.reduce((s, b) => s + b.h, 0) : 36) + 4 + 11 + 3 + 18 + 8 + 18 + 9, py = clamp(Math.round((BAR_Y - h) / 2), 4, 60);
@@ -3878,8 +3992,8 @@ const Adopt = {
         R(ctx, px + 8, y, pw - 16, b.h - 4, 13); R(ctx, px + 9, y + 1, pw - 18, b.h - 6, 24);
         let ty = y + 4; b.lines.forEach(l => { FONT.draw(ctx, l, px + 12, ty, 13, 1); ty += 11; }); ty += 3;
         FONT.draw(ctx, b.ml, px + 12, ty, b.match.length ? 10 : 3, 1); ty += 15;
-        if (b.match.length) UI.btn(ctx, 'ad-for', px + 12, ty, 74, 16, 'Proposer…', b.r); else { R(ctx, px + 12, ty, 74, 16, 17); ctext(ctx, 'Proposer…', px + 49, ty + 4, 3); }
-        UI.btn(ctx, 'ad-skip', px + 90, ty, 54, 16, 'Passer', b.r);
+        if (b.match.length) UI.btn(ctx, 'ad-for', px + 12, ty, 74, 18, 'Proposer…', b.r); else { R(ctx, px + 12, ty, 74, 18, 17); ctext(ctx, 'Proposer…', px + 49, ty + 5, 3); }
+        UI.btn(ctx, 'ad-skip', px + 90, ty, 54, 18, 'Passer', b.r);
         y += b.h;
       });
       y += 1; R(ctx, px + 14, y, pw - 28, 1, 17); y += 4;
@@ -3889,16 +4003,22 @@ const Adopt = {
       return;
     }
     if (a.mode === 'pick') {
-      const list = this.candidates(st, a.req), rows = Math.ceil(list.length / 2), th = 38, head = a.req ? FONT.wrap('La famille ' + a.req.fam + ' cherche ' + Life.reqDesc(a.req) + '.', 140) : ['Qui part en famille ?'];
-      const h = 8 + 12 + 6 + head.length * 11 + 5 + Math.max(1, rows) * (th + 2) + 6 + 18 + 9, py = clamp(Math.round((BAR_Y - h) / 2), 4, 60);
+      const all = this.candidates(st, a.req), PER = 6, pages = Math.max(1, Math.ceil(all.length / PER)); a.pg = clamp(a.pg | 0, 0, pages - 1);
+      const list = all.slice(a.pg * PER, a.pg * PER + PER), rows = Math.ceil(list.length / 2), th = 38, head = a.req ? FONT.wrap('La famille ' + a.req.fam + ' cherche ' + Life.reqDesc(a.req) + '.', 140).slice(0, 4) : ['Qui part en famille ?'];
+      const h = 8 + 12 + 6 + head.length * 11 + 5 + Math.max(1, rows) * (th + 2) + 6 + (pages > 1 ? 20 : 0) + 18 + 9, py = clamp(Math.round((BAR_Y - h) / 2), 4, 60);
       UI.reg('ad-panel', px, py, pw, h); panel(ctx, px, py, pw, h);
       ctext(ctx, 'Choisir un cochon', px + (pw >> 1), py + 8, 13); R(ctx, px + 22, py + 19, pw - 44, 1, 17);
       head.forEach((l, i) => ctext(ctx, l, px + (pw >> 1), py + 25 + i * 11, 14));
       list.forEach((p, i) => {
         const x = px + 8 + (i & 1) * 73, y = py + 25 + head.length * 11 + 5 + (i >> 1) * (th + 2), pr = UI.isPressed('ad-pig', p);
         R(ctx, x, y, 71, th, 13); R(ctx, x + 1, y + 1, 69, th - 2, pr ? 17 : 29); miniPig(ctx, p, x + 35, y + 24, 1, 'stand');
-        FONT.draw(ctx, p.name, x + ((71 - FONT.width(p.name)) >> 1), y + th - 10, 13, 1); UI.reg('ad-pig', x, y, 71, th, p);
+        const nm = fitText(p.name, 65); FONT.draw(ctx, nm, x + ((71 - FONT.width(nm)) >> 1), y + th - 10, 13, 1); UI.reg('ad-pig', x, y, 71, th, p);
       });
+      if (pages > 1) {
+        const qy = py + h - 27 - 20, qc = px + (pw >> 1);
+        UI.btn(ctx, 'ad-pprev', qc - 52, qy, 26, 18, '', 'p'); UI.btn(ctx, 'ad-pnext', qc + 26, qy, 26, 18, '', 'n');
+        icon(ctx, 'left', qc - 41, qy + 6, 13); icon(ctx, 'right', qc + 37, qy + 6, 13); ctext(ctx, (a.pg + 1) + ' / ' + pages, qc, qy + 5, 14);
+      }
       UI.btn(ctx, 'ad-back', px + (pw >> 1) - 30, py + h - 27, 60, 18, 'Retour', 'ad');
       return;
     }
@@ -3949,7 +4069,7 @@ const Adopt = {
     if (pig.nn) UI.btn(ctx, 'card-name', px + (pw >> 1) - 44, y, 88, 18, 'Lui donner un nom', 'cd');
     else if (canA.ok) UI.btn(ctx, 'card-adopt', px + (pw >> 1) - 62, y, 124, 18, 'Chercher une famille', 'cd');
     else reasonL.forEach((l, i) => ctext(ctx, l, px + (pw >> 1), y + i * 11, 3));
-    UI.btn(ctx, 'card-page', px + 8, py + h - 27, 66, 18, 'Portrait', 'cd'); UI.btn(ctx, 'card-close', px + pw - 8 - 66, py + h - 27, 66, 18, 'Fermer', 'cd');
+    UI.btn(ctx, 'card-page', px + 6, py + h - 27, 48, 18, 'Portrait', 'cd'); UI.btn(ctx, 'card-links', px + 56, py + h - 27, 48, 18, 'Liens', 'cd'); UI.btn(ctx, 'card-close', px + 106, py + h - 27, 48, 18, 'Fermer', 'cd');
   }
 };
 
@@ -4444,6 +4564,7 @@ const Book = {
 
   act(h) {
     const b = UI.book, st = GAME.state;
+    if (!b && h.id !== 'bk-card-close' && h.id !== 'bk-card') return;
     switch (h.id) {
       case 'bk-close': UI.book = null; AUD.back(); break;
       case 'bk-tab': b.tab = h.data; b.sel = null; b.pg = 0; AUD.pop(); break;
@@ -4460,7 +4581,7 @@ const Book = {
     const px = 4, pw = 168, py = 12, ph = 284;
     UI.reg('bk-panel', px, py, pw, ph); panel(ctx, px, py, pw, ph);
     ctext(ctx, 'Carnet', px + (pw >> 1), py + 8, 13);
-    const tabs = ['Pelages', 'Anciens', 'Cartes', 'Rares'], tw = [44, 40, 36, 33], un = Life.unread(st); let tx = px + 8;
+    const tabs = ['Pelages', 'Anciens', 'Cartes', 'Rares'], tw = [42, 42, 38, 33], un = Life.unread(st); let tx = px + 5;
     tabs.forEach((n, i) => {
       const x = tx, w = tw[i], y = py + 22, on = b.tab === i, pr = UI.isPressed('bk-tab', i); tx += w + 1;
       R(ctx, x, y, w, 16, 13); R(ctx, x + 1, y + 1, w - 2, on ? 16 : 14, on ? 29 : pr ? 17 : 16); if (!on) R(ctx, x + 1, y + 1, w - 2, 1, 17);
@@ -4494,7 +4615,7 @@ const Book = {
     const a = b.sel.split('|'), name = cap1(GENES.couleur.label[a[0]]) + ' ' + GENES.motif.label[a[1]];
     if (!rec) {
       ctext(ctx, name, px + (pw >> 1), dy + 7, 3); ctext(ctx, 'Pas encore rencontré.', px + (pw >> 1), dy + 19, 14);
-      FONT.wrap('Il naîtra peut-être de deux parents qui le portent en secret.', pw - 34).forEach((l, i) => ctext(ctx, l, px + (pw >> 1), dy + 32 + i * 10, 14)); return;
+      FONT.wrap('Il naîtra peut-être de deux parents qui le portent en secret.', pw - 34).forEach((l, i) => ctext(ctx, l, px + (pw >> 1), dy + 30 + i * 9, 14)); return;
     }
     const s = bookSprite(b.sel, false); ctx.drawImage(s.c, 0, 0, s.w, s.h, px + 14, dy + 10, s.w * 2, s.h * 2);
     FONT.draw(ctx, fitText(name, 86), px + 62, dy + 5, 19, 1);
@@ -4507,7 +4628,7 @@ const Book = {
   drawElders(ctx, b, st, px, py, pw, ph) {
     const el = Life.seniors(st), per = 4, pages = Math.max(1, Math.ceil(el.length / per)); b.pg = Math.min(b.pg, pages - 1);
     ctext(ctx, 'Le Jardin des Anciens', px + (pw >> 1), py + 44, 14);
-    const wx = px + 8, wy = py + 56, ww = pw - 16, wh = 190;
+    const wx = px + 8, wy = py + 56, ww = pw - 16, wh = 176;
     R(ctx, wx, wy, ww, wh, 13); R(ctx, wx + 1, wy + 1, ww - 2, wh - 2, 15);
     for (let i = 0; i < ww - 2; i += 9) R(ctx, wx + 1 + i, wy + 1, 1, wh - 2, 14);                // lambris
     R(ctx, wx + 1, wy + wh - 18, ww - 2, 17, 11); for (let i = 0; i < ww - 2; i += 3) if ((i / 3) & 1) R(ctx, wx + 1 + i, wy + wh - 18, 1, 3, 12);   // herbe du jardin
@@ -4521,17 +4642,17 @@ const Book = {
       R(ctx, fx + 4, fy + 4, fw - 8, 30, 26); R(ctx, fx + 4, fy + 34, fw - 8, fh - 38, 12);
       miniPig(ctx, p, fx + (fw >> 1), fy + 46, 1, 'stand', ((UI.t / 1.4 + i) | 0) & 1);
       R(ctx, fx + 8, fy + fh + 3, fw - 16, 11, 13); R(ctx, fx + 9, fy + fh + 4, fw - 18, 9, 27);                                    // plaque
-      const nm = p.name; FONT.draw(ctx, nm, fx + ((fw - FONT.width(nm)) >> 1), fy + fh + 5, 13);
+      const nm = fitText(p.name, fw - 20); FONT.draw(ctx, nm, fx + ((fw - FONT.width(nm)) >> 1), fy + fh + 5, 13);
       R(ctx, fx + (fw >> 1), fy - 6, 1, 6, 17); P(ctx, fx + (fw >> 1), fy - 7, 7);
     });
     if (pages > 1) {
-      UI.btn(ctx, 'bk-prev', px + 12, py + 250, 28, 16, '', 'bk'); icon(ctx, 'left', px + 12 + 12, py + 250 + 3, 13);
-      UI.btn(ctx, 'bk-next', px + pw - 40, py + 250, 28, 16, '', 'bk'); icon(ctx, 'right', px + pw - 40 + 12, py + 250 + 3, 13);
-      ctext(ctx, (b.pg + 1) + ' / ' + pages, px + (pw >> 1), py + 254, 14);
+      UI.btn(ctx, 'bk-prev', px + 12, py + 234, 28, 18, '', 'bk'); icon(ctx, 'left', px + 12 + 12, py + 234 + 4, 13);
+      UI.btn(ctx, 'bk-next', px + pw - 40, py + 234, 28, 18, '', 'bk'); icon(ctx, 'right', px + pw - 40 + 12, py + 234 + 4, 13);
+      ctext(ctx, (b.pg + 1) + ' / ' + pages, px + (pw >> 1), py + 239, 14);
     }
   },
   drawCards(ctx, b, st, px, py, pw, ph) {
-    const cards = st.cards.map((c, i) => ({ c: c, i: i })).reverse(), per = 7, pages = Math.max(1, Math.ceil(cards.length / per)); b.pg = Math.min(b.pg, pages - 1);
+    const cards = st.cards.map((c, i) => ({ c: c, i: i })).reverse(), per = 6, pages = Math.max(1, Math.ceil(cards.length / per)); b.pg = Math.min(b.pg, pages - 1);
     ctext(ctx, 'Nouvelles des familles', px + (pw >> 1), py + 44, 14);
     if (!cards.length) {
       FONT.wrap('Quand un cochon part dans une famille, celle-ci vous écrit quelques jours plus tard. Les cartes se rangent ici.', pw - 36).forEach((l, i) => ctext(ctx, l, px + (pw >> 1), py + 80 + i * 11, 14)); return;
@@ -4540,14 +4661,14 @@ const Book = {
       const c = o.c, x = px + 10, y = py + 58 + i * 27, w = pw - 20, pr = UI.isPressed('bk-card', o.i);
       R(ctx, x, y, w, 25, 13); R(ctx, x + 1, y + 1, w - 2, 23, pr ? 17 : c.r ? 29 : 24);
       const g = ghostPig(c.k, c.s); miniPig(ctx, g, x + 17, y + 21, 0.7, 'stand');
-      FONT.draw(ctx, c.n, x + 36, y + 4, 13, 1); FONT.draw(ctx, 'Famille ' + c.fam, x + 36, y + 14, 14, 1);
+      FONT.draw(ctx, fitText(c.n, w - 40), x + 36, y + 4, 13, 1); FONT.draw(ctx, fitText('Famille ' + c.fam, w - 52), x + 36, y + 14, 14, 1);
       if (!c.r) { R(ctx, x + w - 10, y + 4, 6, 6, 13); R(ctx, x + w - 9, y + 5, 4, 4, 28); }
       UI.reg('bk-card', x, y, w, 25, o.i);
     });
     if (pages > 1) {
-      UI.btn(ctx, 'bk-prev', px + 12, py + 250, 28, 16, '', 'bk'); icon(ctx, 'left', px + 12 + 12, py + 250 + 3, 13);
-      UI.btn(ctx, 'bk-next', px + pw - 40, py + 250, 28, 16, '', 'bk'); icon(ctx, 'right', px + pw - 40 + 12, py + 250 + 3, 13);
-      ctext(ctx, (b.pg + 1) + ' / ' + pages, px + (pw >> 1), py + 254, 14);
+      UI.btn(ctx, 'bk-prev', px + 12, py + 234, 28, 18, '', 'bk'); icon(ctx, 'left', px + 12 + 12, py + 234 + 4, 13);
+      UI.btn(ctx, 'bk-next', px + pw - 40, py + 234, 28, 18, '', 'bk'); icon(ctx, 'right', px + pw - 40 + 12, py + 234 + 4, 13);
+      ctext(ctx, (b.pg + 1) + ' / ' + pages, px + (pw >> 1), py + 239, 14);
     }
   },
   drawPostcard(ctx) {
@@ -4557,7 +4678,7 @@ const Book = {
     UI.reg('bk-card-panel', x, y, w, h); panel(ctx, x, y, w, h);
     drawScene(ctx, x + 10, y + 8, 128, 86, CARD_SCENES[c.sc], look, UI.t);
     let ty = y + 8 + 90 + 6; body.forEach(l => { FONT.draw(ctx, l, x + 11, ty, 13, 1); ty += 11; });
-    ctext(ctx, c.n, x + (w >> 1), ty + 4, 19); ctext(ctx, 'Famille ' + c.fam, x + (w >> 1), ty + 15, 19);
+    ctext(ctx, fitText(c.n, w - 16), x + (w >> 1), ty + 4, 19); ctext(ctx, fitText('Famille ' + c.fam, w - 16), x + (w >> 1), ty + 15, 19);
     UI.btn(ctx, 'bk-card-close', x + (w >> 1) - 30, y + h - 27, 60, 18, 'Fermer', 'bk');
   }
 };
@@ -4677,6 +4798,12 @@ const DSP = (function () { // sprites cuits à la demande : { c: canvas, ox, oy 
       else S(x, ['....a....', '...aaa...', '..baaaa..', '.bbb.aaa.', 'bbbbpaaaa', '.ccc.ddd.', '..cccddd.', '...cddd..', '....d....'], 1, 0, { a: cols[0], b: cols[1], c: cols[2], d: cols[3], p: 13 });
       P(x, 5, 4, 7);
     }) }; },
+    ratelier() { return { ox: 11, oy: 11, c: bake(22, 12, x => { // râtelier : barreaux en haut, auge en bas
+      R(x, 2, 8, 2, 4, 13); R(x, 18, 8, 2, 4, 13); P(x, 2, 8, 14); P(x, 18, 8, 14);
+      R(x, 0, 6, 22, 3, 14); R(x, 0, 6, 22, 1, 16); R(x, 0, 8, 22, 1, 13);
+      for (let i = 2; i <= 19; i += 3) { R(x, i, 0, 1, 6, 15); P(x, i, 0, 16); }
+      R(x, 0, 0, 22, 1, 14); P(x, 0, 0, 16);
+    }) }; },
     jardiniere() { return { ox: 9, oy: 11, c: bake(18, 12, x => {
       R(x, 0, 6, 18, 6, 13); R(x, 1, 6, 16, 5, 15); R(x, 1, 6, 16, 1, 16); R(x, 1, 10, 16, 1, 14);
       for (let i = 4; i < 17; i += 4) R(x, i, 7, 1, 3, 14);
@@ -4759,6 +4886,13 @@ const DSP = (function () { // sprites cuits à la demande : { c: canvas, ox, oy 
       for (let i = 0; i < 22; i++) { const a = i / 22 * 6.283; P(x, Math.round(16 + Math.cos(a) * 14.6), Math.round(6.6 + Math.sin(a) * 5.6), i % 3 === 0 ? 5 : i % 3 === 1 ? 3 : 4); }
       R(x, 8, 5, 7, 1, f ? 7 : 25); R(x, 20 + f, 9, 5, 1, f ? 25 : 7); P(x, 13, 8, 7);
       E(x, 11, 8, 2.8, 1.5, 10); P(x, 12, 7, 26); E(x, 21, 6, 2.4, 1.3, 11); P(x, 21, 5, 24); P(x, 22, 5, 28);
+    }) }; },
+    abri() { return { ox: 18, oy: 31, c: bake(36, 32, x => { // un toit de toile rayée sur deux poteaux : on se tient dessous
+      R(x, 3, 9, 2, 22, 14); R(x, 31, 9, 2, 22, 14); R(x, 3, 9, 1, 22, 15); R(x, 31, 9, 1, 22, 15); R(x, 2, 29, 4, 2, 13); R(x, 30, 29, 4, 2, 13);
+      for (let r = 0; r < 8; r++) { const m = 7 - r, l = Math.round(m * 0.75), a = l, b = 35 - l; for (let c = a; c <= b; c++) P(x, c, 1 + r, (Math.floor(c / 4) & 1) ? 24 : (r === 0 ? 20 : 19)); P(x, a, 1 + r, 18); P(x, b, 1 + r, 18); }
+      R(x, 0, 9, 36, 1, 18); for (let c = 0; c < 36; c += 4) { R(x, c, 10, 4, 1, (c >> 2) & 1 ? 24 : 19); P(x, c + 1, 11, (c >> 2) & 1 ? 24 : 19); P(x, c + 2, 11, (c >> 2) & 1 ? 24 : 19); }
+      R(x, 4, 12, 28, 1, 18); R(x, 4, 13, 28, 1, 14);
+      P(x, 17, 0, 20); P(x, 18, 0, 20); P(x, 16, 1, 21);
     }) }; },
     cabanon() { return { ox: 14, oy: 21, c: bake(28, 22, x => {
       R(x, 2, 10, 24, 12, 13); R(x, 3, 11, 22, 10, 15); for (let i = 0; i < 6; i++) { R(x, 3 + i * 4, 11, 1, 10, 16); R(x, 5 + i * 4, 11, 1, 10, 14); } R(x, 3, 19, 22, 2, 14);
@@ -4872,6 +5006,9 @@ const Deco = {
       if (d.id === 'hamac') out.push({ x: d.x, y: d.y - 3, face: 1, what: 'hamac', deco: d });
       else if (d.id === 'cabanon') out.push({ x: d.x, y: d.y + 4, face: 1, what: 'cabanon', deco: d });
       else if (d.id === 'tapis') out.push({ x: d.x, y: d.y - 5, face: 1, what: 'tapis', deco: d });
+      else if (d.id === 'abri') { out.push({ x: d.x - 9, y: d.y - 1, face: 1, what: 'abri', deco: d }); out.push({ x: d.x + 9, y: d.y - 1, face: -1, what: 'abri', deco: d }); }
+      else if (d.id === 'parasol') out.push({ x: d.x - 2, y: d.y + 3, face: 1, what: 'parasol', deco: d });
+      else if (d.id === 'ratelier') { out.push({ x: d.x - 14, y: d.y - 2, face: 1, what: 'foin', deco: d }); out.push({ x: d.x + 14, y: d.y - 2, face: -1, what: 'foin', deco: d }); }
       else if (d.id === 'fontaine') { out.push({ x: d.x - 15, y: d.y - 1, face: 1, what: 'fontaine', deco: d }); out.push({ x: d.x + 15, y: d.y - 1, face: -1, what: 'fontaine', deco: d }); }
     }
     return out;
@@ -4890,6 +5027,7 @@ const Deco = {
   draw(ctx, d, lit) {
     const fr = DSP.anim[d.id] ? (Math.floor(G.time * (d.id === 'moulinet' ? 3.4 : 2.2) + d.x * 0.13) & 1) : 0, s = DSP.get(d.id, fr, lit);
     if (d.id !== 'tapis') groundShadow(ctx, GAME.world, d.x + 1, d.y, Math.min(14, DECO[d.id].fw / 2 + 1), 2);
+    if (d.id === 'ratelier' && Hay.total() > 0) { const ha = Care.hayArt(Hay.mostStocked()); ctx.drawImage(ha, d.x - 12, d.y - 15); ctx.drawImage(ha, d.x - 2, d.y - 15); } // le foin dépasse au-dessus des barreaux
     ctx.drawImage(s.c, d.x - s.ox, d.y - s.oy);
   },
   glows(ctx, k) { // lumières du soir
@@ -4969,6 +5107,35 @@ const Deco = {
   act(h) { if (h.id === 'pl-ok') this.commit(); else if (h.id === 'pl-store') this.store(); }
 };
 
+/* ---- 13_focus.js ---- */
+/* ==== 13 · clavier et lecteur d'écran ====
+   Tab / Maj+Tab parcourent les boutons de l'écran (dans l'ordre de lecture), Entrée ou Espace valident, un cadre doré montre où l'on est.
+   Les bandeaux sont aussi annoncés dans une zone cachée (aria-live), pour qu'un lecteur d'écran les lise. */
+const Focus = {
+  i: -1, key: '',
+  list() { // les zones qu'on peut vraiment toucher en ce moment : celles qui sont au-dessus du dernier fond de panneau
+    const hs = UI.hits || []; let from = 0;
+    for (let k = hs.length - 1; k >= 0; k--) if (hs[k].data === 'bg' || (hs[k].id !== 'world' && hs[k].w >= G.W && hs[k].h >= G.H)) { from = k + 1; break; }
+    const out = hs.slice(from).filter(h => h.id !== 'world' && h.id !== 'toast' && h.data !== 'bg' && h.w >= 10 && h.h >= 10 && h.w * h.h <= 6000)
+      .sort((a, b) => (Math.round(a.y / 10) - Math.round(b.y / 10)) || a.x - b.x), pigs = [];
+    if (from === 0 && UI.screen === 'play' && !UI.modal() && !UI.card && !UI.photo && !UI.place && !Care.fade) // dans le refuge, les cochons se choisissent aussi au clavier (dans l'ordre fixe de la partie : ils bougent)
+      GAME.ents.forEach(e => { if (e.pig) pigs.push({ id: 'pig', data: e.pig.id, x: Math.round(e.face > 0 ? e.x - 15 : e.x - 21), y: Math.round(e.y - 20), w: 36, h: 24 }); });
+    return pigs.concat(out);
+  },
+  sync() { const l = this.list(), k = l.map(h => h.id + ':' + (typeof h.data === 'object' ? '' : h.data)).join('|'); if (k !== this.key) { this.key = k; this.i = -1; } return l; },
+  move(d) { const l = this.sync(); if (!l.length) return; this.i = this.i < 0 ? (d > 0 ? 0 : l.length - 1) : (this.i + d + l.length) % l.length; AUD.pop(); },
+  activate() { // Entrée ou Espace sur la zone choisie : comme un doigt posé puis levé au même endroit
+    const l = this.sync(), h = l[this.i]; if (!h) return false;
+    const x = h.x + (h.w >> 1), y = h.y + (h.h >> 1); UI.press(x, y); UI.release(x, y); return true;
+  },
+  draw(ctx) {
+    const l = this.sync(); if (this.i < 0 || !l[this.i]) return;
+    const h = l[this.i], x = Math.max(0, h.x - 2), y = Math.max(0, h.y - 2), w = Math.min(G.W, h.x + h.w + 2) - x, hh = Math.min(G.H, h.y + h.h + 2) - y;
+    for (const [c, o] of [[0, 0], [27, 1]]) { R(ctx, x + o, y + o, w - 2 * o, 1, c); R(ctx, x + o, y + hh - 1 - o, w - 2 * o, 1, c); R(ctx, x + o, y + o, 1, hh - 2 * o, c); R(ctx, x + w - 1 - o, y + o, 1, hh - 2 * o, c); }
+  },
+  say(text) { try { const e = document.getElementById('sr'); if (e) { e.textContent = ''; setTimeout(() => { e.textContent = text; }, 30); } } catch (err) { /* rien */ } }
+};
+
 /* ---- 13_garden.js ---- */
 /* ==== 13 · potager : six parcelles au fond à droite. Semer, arroser, récolter — les trèfles viennent d'ici ====
    Règles : tout se fait en « journée » ; rien ne se flétrit ; arroser chaque jour ajoute jusqu'à 2 trèfles à la récolte. */
@@ -5034,7 +5201,7 @@ const Garden = {
   stage(pl) { if (!pl.s) return 0; const g = SEEDS[pl.s].grow; if (pl.a >= g) return 4; return 1 + Math.floor(pl.a / g * 3); },
   ripe() { const st = GAME.state; return st.plots.some((p, i) => p.s && this.unlocked(st, i) && this.stage(p) === 4); },
   nextDay(st) { // à chaque nouvelle journée, tout pousse un peu (rien ne se flétrit)
-    st.plots.forEach(p => { if (!p.s) return; if (p.wd === st.day) p.w = Math.min(30, p.w + 1); p.a = Math.min(30, p.a + 1); });
+    st.plots.forEach(p => { if (!p.s) return; if ((p.wd === st.day || Weather.wet(st))) p.w = Math.min(30, p.w + 1); p.a = Math.min(30, p.a + 1); });
   },
 
   // ---------- le sol : parcelles labourées et petite clôture, peints une fois ----------
@@ -5077,7 +5244,7 @@ const Garden = {
     const sg = this.stage(pl);
     if (!pl.s) { UI.close(); UI.seedpick = { i: i, page: 0 }; AUD.pop(); return true; }
     if (sg === 4) { this.harvest(i); return true; }
-    if (pl.wd === st.day) { FX.say(r.x + 8, r.y - 4, 'arrosé', 26); AUD.pop(); return true; }
+    if (pl.wd === st.day || Weather.wet(st)) { FX.say(r.x + 8, r.y - 4, Weather.wet(st) && pl.wd !== st.day ? 'la pluie s’en charge' : 'arrosé', 26); AUD.pop(); return true; }
     this.water(i); return true;
   },
   plantSeed(i, k) {
@@ -5111,7 +5278,7 @@ const Garden = {
   drawPlot(ctx, i) {
     const st = GAME.state, r = plotRect(i), pl = st.plots[i], open = this.unlocked(st, i);
     if (!open) { ctx.drawImage(GSP.locked(), r.x, r.y); return; }
-    if (pl.wd === st.day && pl.s) { // terre mouillée : plus sombre
+    if ((pl.wd === st.day || Weather.wet(st)) && pl.s) { // terre mouillée : plus sombre
       for (let j = 0; j < r.h; j++) for (let k = 0; k < r.w; k++) if (bayer(r.x + k, r.y + j) < 0.45) P(ctx, r.x + k, r.y + j, 13);
     }
     const sg = this.stage(pl); if (!sg) return;
@@ -5145,7 +5312,7 @@ const Garden = {
         const bx = r.x + 1, by = r.y - 18 + bob, spr = SEEDS[pl.s].kind === 'veg' ? CSP().veg[pl.s] : GSP.icon(pl.s);
         R(ctx, bx + 1, by, 13, 15, 14); R(ctx, bx, by + 1, 15, 13, 14); R(ctx, bx + 1, by + 1, 13, 13, 7); R(ctx, bx + 5, by + 15, 5, 1, 14); P(ctx, bx + 7, by + 16, 14); R(ctx, bx + 6, by + 15, 3, 1, 7);
         ctx.drawImage(spr, bx + 1, by + 1); P(ctx, bx + 1, by + 1, 29);
-      } else if (pl.wd !== st.day) { // petite goutte : elle a soif (sans urgence)
+      } else if (pl.wd !== st.day && !Weather.wet(st)) { // petite goutte : elle a soif (sans urgence)
         const by = r.y - 11 + bob; icon(ctx, 'drop', r.x + 6, by, 25); P(ctx, r.x + 7, by + 3, 26);
       }
     }
@@ -5187,6 +5354,83 @@ const Garden = {
       case 'gd-next': UI.seedpick.page = (UI.seedpick.page | 0) + 1; AUD.pop(); break;
     }
   }
+};
+
+/* ---- 13_hay.js ---- */
+/* ==== 13 · foin : on en achète au marché, on le range (un râtelier donne plus de place), chaque cochon a un foin préféré à découvrir ====
+   Règles : jamais de manque (« le foin du voisin » est toujours là, gratuit) ; un seul toucher le matin (le jeu choisit) ;
+   servir son foin préféré fait plaisir (+2 cœurs, +1 confiance) mais ne rien servir de spécial ne coûte rien.
+   Données : st.hay = { s: { sorte: poignées }, u: 'varie' | sorte, b: 1 si on a déjà acheté du foin } ; pig.hk = foin préféré découvert. */
+
+const HAY = {
+  voisin:  { name: 'Foin du voisin',  tag: 'du voisin', price: 0, desc: 'Un foin simple : le voisin en laisse toujours un peu.', strand: 29 },
+  fleole:  { name: 'Foin de fléole',  tag: 'fléole',    price: 3, desc: 'Le grand classique : long, riche en fibres.',         strand: 29 },
+  dactyle: { name: 'Foin de dactyle', tag: 'dactyle',   price: 4, desc: 'Plus fin et plus doux, à croquer.',                  strand: 12 },
+  prairie: { name: 'Foin de prairie', tag: 'prairie',   price: 4, desc: 'Des herbes variées, un peu de tout.',                strand: 31 },
+  fleurs:  { name: 'Foin aux fleurs', tag: 'fleurs',    price: 5, desc: 'Camomille, souci, pissenlit : un régal.',            strand: 29, dots: [7, 27, 23] }
+};
+const HAY_BUY = ['fleole', 'dactyle', 'prairie', 'fleurs'];
+const HAY_BALE = 8;        // poignées par botte
+const HAY_CAP = 16, HAY_CAP_RACK = 48; // place dans la remise, avec un râtelier posé dans le refuge
+
+const Hay = {
+  st() { const st = GAME.state; return st ? (st.hay || (st.hay = { s: {}, u: 'varie', b: 0 })) : { s: {}, u: 'varie', b: 0 }; },
+  have(k) { return this.st().s[k] | 0; },
+  total() { const s = this.st().s; return HAY_BUY.reduce((a, k) => a + (s[k] | 0), 0); },
+  rack() { const st = GAME.state; return !!(st && st.deco.some(d => d.id === 'ratelier')); },
+  cap() { return this.rack() ? HAY_CAP_RACK : HAY_CAP; },
+  fav(pig) { return HAY_BUY[hash32(pig.id + ':foin') % HAY_BUY.length]; }, // un goût qui ne change jamais, propre à chaque cochon
+  known(pig) { return pig.hk === true; },
+  use() { const u = this.st().u; return u === 'varie' || HAY[u] && u !== 'voisin' ? u : 'varie'; },
+  buy(k) { // une botte : renvoie '' si c'est fait, sinon la raison
+    const st = GAME.state, H = HAY[k], h = this.st(); if (!H || !H.price) return 'Ce foin-là ne s’achète pas.';
+    if (this.total() + HAY_BALE > this.cap()) return this.rack() ? 'La remise est pleine.' : 'Pas de place : un râtelier en donne davantage.';
+    if ((st.clover | 0) < H.price) { const m = H.price - (st.clover | 0); return 'Il manque ' + m + ' trèfle' + (m > 1 ? 's' : '') + '.'; }
+    st.clover -= H.price; Care.shownC = Math.min(Care.shownC, st.clover); h.s[k] = (h.s[k] | 0) + HAY_BALE; h.b = 1; Save.dirty(); return '';
+  },
+  cycle() { // « Servir : Varié → fléole → … » : celui qu'on préfère donner quand on ne connaît pas encore le goût du cochon
+    const h = this.st(), list = ['varie'].concat(HAY_BUY), i = list.indexOf(this.use()); h.u = list[(i + 1) % list.length]; Save.dirty();
+  },
+  // le foin que reçoit ce cochon : son préféré s'il est connu et en stock, sinon le choix du joueur, sinon n'importe lequel en stock, sinon celui du voisin
+  pickFor(pig, rng) {
+    const h = this.st(), f = this.fav(pig);
+    if (this.known(pig) && this.have(f) > 0) return f;
+    const u = this.use(); if (u !== 'varie' && this.have(u) > 0) return u;
+    const inStock = HAY_BUY.filter(k => this.have(k) > 0); if (inStock.length) return inStock[Math.floor(rng() * inStock.length) % inStock.length];
+    return 'voisin';
+  },
+  serve(e) { // appelé quand on donne le foin à un cochon : retire une poignée, dit s'il l'adore
+    const k = this.pickFor(e.pig, e.rng), h = this.st(), fav = k !== 'voisin' && k === this.fav(e.pig);
+    if (k !== 'voisin') h.s[k] = Math.max(0, (h.s[k] | 0) - 1);
+    else if (h.b) UI.hintOnce('foinvoisin'); // on a déjà acheté du foin : le voisin dépanne, et rien ne manque
+    return { k: k, fav: fav };
+  },
+  loved(e, r) { // fin du repas : s'il a eu son foin préféré, on le sait désormais
+    if (!r || !r.fav) return;
+    FX.heart(e.x - 4, e.y - 20); FX.heart(e.x + 5, e.y - 22); AUD.purr(e.pig, 0.9, 0.045, e.x);
+    if (!e.pig.hk) { e.pig.hk = true; Save.dirty(); UI.toast('Foin préféré !', e.pig.name + ' adore le foin ' + (r.k === 'fleurs' ? 'aux fleurs' : r.k === 'fleole' ? 'de fléole' : r.k === 'dactyle' ? 'de dactyle' : 'de prairie') + '.', 'info'); }
+  },
+  mostStocked() { let b = 'fleole', n = -1; HAY_BUY.forEach(k => { if (this.have(k) > n) { n = this.have(k); b = k; } }); return b; },
+  spots() { return this.total() > 0 ? Deco.spots('eat') : []; }, // un râtelier garni : on vient y grignoter
+  // ----- marché : l'onglet « Foin » -----
+  drawMarket(ctx, g, m) {
+    const st = GAME.state, x0 = g.x + 6, w = g.w - 12, top = g.top, rh = g.rh;
+    HAY_BUY.forEach((k, i) => {
+      const H = HAY[k], y = top + i * rh, own = this.have(k), pr = UI.isPressed('mk-hbuy', k);
+      if (pr) R(ctx, x0, y, w, rh - 2, 17);
+      R(ctx, x0, y + 1, 32, 24, 13); R(ctx, x0 + 1, y + 2, 30, 22, 29);
+      ctx.drawImage(Care.hayArt(k), x0 + 16 - 7, y + 13 - 4);
+      FONT.draw(ctx, H.tag.charAt(0).toUpperCase() + H.tag.slice(1), x0 + 37, y + 3, 13, 1);
+      if (own > 0) FONT.draw(ctx, own + (own > 1 ? ' poignées' : ' poignée'), x0 + 37, y + 13, 9, 1);
+      else { Care.drawClover(ctx, x0 + 37, y + 13, false); FONT.draw(ctx, H.price + ' la botte', x0 + 46, y + 13, (st.clover | 0) >= H.price ? 14 : 19, 1); }
+      const bx = x0 + w - 48; button(ctx, bx, y + 3, 46, 18, pr, false); ctext(ctx, 'Acheter', bx + 23, y + 8 + (pr ? 1 : 0), 13); UI.reg('mk-hbuy', bx, y + 3, 46, 18, k);
+      if (i < HAY_BUY.length - 1) R(ctx, x0 + 2, y + rh - 1, w - 4, 1, 17);
+    });
+    const uy = top + HAY_BUY.length * rh + 2, u = this.use(), un = u === 'varie' ? 'varié' : HAY[u].tag;
+    R(ctx, x0 + 2, uy - 3, w - 4, 1, 17);
+    FONT.draw(ctx, 'Servir :', x0 + 4, uy + 6, 13, 1); UI.btn(ctx, 'mk-huse', x0 + 50, uy, w - 54, 18, un, 'm');
+  },
+  line(pig) { return 'Foin préféré : ' + (this.known(pig) ? HAY[this.fav(pig)].tag : '? à découvrir'); }
 };
 
 /* ---- 13_life.js ---- */
@@ -5338,6 +5582,7 @@ const Life = {
     const i = st.pigs.indexOf(pig); if (i < 0 || !this.canAdopt(st, pig).ok) return false;
     const fam = this.famFor(st, pig, req);
     st.pigs.splice(i, 1); GAME.dropEnt(pig.id);
+    Ties.leave(st, pig); // ses amis le chercheront quelques jours
     st.gone.push({ n: pig.name, s: pig.seed, k: phenoKeys(pig), fam: fam, due: st.day + 3, c: 0 });
     if (st.gone.length > 12) st.gone.shift();
     st.adopted = (st.adopted | 0) + 1;
@@ -5386,7 +5631,7 @@ const Life = {
     if (news.some(n => n.k === 'season')) { const k = news.find(n => n.k === 'season').key; UI.toast(SEASON_INFO[k].name + ' commence', SEASON_INFO[k].intro, 'season'); UI.hintOnce('saison'); }
     if (news.some(n => n.k === 'req')) { const f = news.find(n => n.k === 'req').fam; UI.toast('Du courrier d’adoption', 'La famille ' + f + ' a écrit. Voir : menu, « Adoptions ».', 'adopt'); UI.hintOnce('adoption'); }
     if (news.some(n => n.k === 'card')) { AUD.note(9, 0.5, 0, 0); AUD.note(14, 0.5, 0.12, 0); } if (news.some(n => n.k === 'card')) UI.toast('Une carte postale !', 'Une carte ' + elideDe(news.find(n => n.k === 'card').n) + ' est rangée dans le carnet.', 'card');
-    Coin.daily();
+    Coin.daily(); Weather.announce();
     if (this.nameless(st).length) Nurs.openBirth(news);
     else if (news.some(n => n.k === 'arrival')) Arrive.open(news);
   }
@@ -5499,8 +5744,8 @@ const Market = {
   have(k) { const st = GAME.state; return (st.inv[k] | 0) + st.deco.filter(d => d.id === k).length; },
   say(t) { const m = UI.market; if (m) { m.msg = t; m.msgT = Access.briefSec(t.length); } },
   geom() {
-    const per = 5, rh = 27, pages = Math.ceil(SHOP_KEYS.length / per), page = clamp(UI.market.page, 0, pages - 1), w = 164, h = 52 + per * rh + 24, x = (G.W - w) >> 1, y = clamp(Math.round((BAR_Y - h) / 2) + 2, HUD_H + 3, 40);
-    return { x: x, y: y, w: w, h: h, per: per, rh: rh, pages: pages, page: page, keys: SHOP_KEYS.slice(page * per, page * per + per) };
+    const per = 5, rh = 27, pages = Math.ceil(SHOP_KEYS.length / per), page = clamp(UI.market.page, 0, pages - 1), w = 164, h = 52 + 20 + per * rh + 46, x = (G.W - w) >> 1, y = clamp(Math.round((BAR_Y - h) / 2) + 2, HUD_H + 3, 40);
+    return { x: x, y: y, w: w, h: h, per: per, rh: rh, top: y + 57, pages: pages, page: page, keys: SHOP_KEYS.slice(page * per, page * per + per) };
   },
   draw(ctx) {
     const st = GAME.state, g = this.geom(), lv = st.repLv | 0, m = UI.market;
@@ -5511,8 +5756,14 @@ const Market = {
     const nxt = REP[Math.min(lv + 1, REP.length - 1)], repTxt = REP[lv].name + (lv < REP.length - 1 ? ' · prochain palier ' + nxt.at + ' cœurs' : '');
     FONT.draw(ctx, FONT.width(repTxt) <= g.w - 20 ? repTxt : REP[lv].name, g.x + 10, g.y + 22, 14, 1);
     R(ctx, g.x + 8, g.y + 33, g.w - 16, 1, 17);
+    const tab = m.tab === 'foin' ? 'foin' : 'deco';
+    [['deco', 'Objets'], ['foin', 'Foin']].forEach((t, i) => { const bx = g.x + 8 + i * 76; UI.btn(ctx, 'mk-tab', bx, g.y + 36, 72, 18, t[1], t[0]); if (tab === t[0]) R(ctx, bx + 10, g.y + 54, 52, 2, 28); });
+    if (tab === 'foin') {
+      Hay.drawMarket(ctx, g, m);
+      this.footer(ctx, g, m, 'Remise : ' + Hay.total() + ' sur ' + Hay.cap() + ' poignées'); return;
+    }
     g.keys.forEach((k, i) => {
-      const D = DECO[k], y = g.y + 37 + i * g.rh, x = g.x + 6, w = g.w - 12, locked = D.lv > lv, own = st.inv[k] | 0, pr = UI.isPressed('mk-row', k);
+      const D = DECO[k], y = g.top + i * g.rh, x = g.x + 6, w = g.w - 12, locked = D.lv > lv, own = st.inv[k] | 0, pr = UI.isPressed('mk-row', k);
       if (pr) R(ctx, x, y, w, g.rh - 2, 17);
       R(ctx, x, y + 1, 32, 24, 13); R(ctx, x + 1, y + 2, 30, 22, locked ? 3 : 29); // vignette : l'objet à taille réelle
       const s = DSP.get(k, 0, false);
@@ -5526,18 +5777,27 @@ const Market = {
       else UI.reg('mk-lock', x, y, w, g.rh - 2, k);
       if (i < g.keys.length - 1) R(ctx, x + 2, y + g.rh - 1, w - 4, 1, 17);
     });
-    const fy = g.y + g.h - 20;
-    if (g.pages > 1) {
-      UI.btn(ctx, 'mk-prev', g.x + 6, fy, 26, 15, '', 'p'); UI.btn(ctx, 'mk-next', g.x + g.w - 32, fy, 26, 15, '', 'n');
-      icon(ctx, 'left', g.x + 17, fy + 4, 13); icon(ctx, 'right', g.x + g.w - 21, fy + 4, 13);
+    this.footer(ctx, g, m, 'Touchez un objet pour l’acheter');
+  },
+  // pied de la boutique : page (avec flèches) puis une zone de message de deux lignes, toujours à l'intérieur du cadre
+  footer(ctx, g, m, hint) {
+    const fy = g.y + g.h - 44, cx = g.x + (g.w >> 1);
+    if (g.pages > 1 && m.tab !== 'foin') {
+      UI.btn(ctx, 'mk-prev', g.x + 6, fy, 26, 18, '', 'p'); UI.btn(ctx, 'mk-next', g.x + g.w - 32, fy, 26, 18, '', 'n');
+      icon(ctx, 'left', g.x + 17, fy + 5, 13); icon(ctx, 'right', g.x + g.w - 21, fy + 5, 13);
+      ctext(ctx, 'Page ' + (g.page + 1) + ' sur ' + g.pages, cx, fy + 5, 14);
     }
-    const msg = m.msgT > 0 ? m.msg : (g.pages > 1 ? 'Page ' + (g.page + 1) + ' sur ' + g.pages : 'Touchez un objet pour l’acheter');
-    ctext(ctx, msg, g.x + (g.w >> 1), fy + 4, m.msgT > 0 ? 19 : 14);
+    const lines = m.msgT > 0 ? FONT.wrap(m.msg, g.w - 24).slice(0, 2) : [fitText(hint, g.w - 20)];
+    lines.forEach((l, i) => ctext(ctx, l, cx, fy + 21 + i * 10, m.msgT > 0 ? 19 : 14));
   },
   act(h) {
     const st = GAME.state, m = UI.market;
+    if (!m) return;
     switch (h.id) {
       case 'mk-close': UI.market = null; AUD.back(); break;
+      case 'mk-tab': m.tab = h.data; AUD.pop(); if (h.data === 'foin') UI.hintOnce('foinmarche'); break;
+      case 'mk-huse': Hay.cycle(); AUD.pop(); break;
+      case 'mk-hbuy': { const r = Hay.buy(h.data); if (r) { this.say(r); AUD.deny(); } else { this.say('Une botte : ' + HAY_BALE + ' poignées de plus.'); AUD.buy(); } break; }
       case 'mk-prev': m.page = Math.max(0, m.page - 1); AUD.pop(); break;
       case 'mk-next': m.page = Math.min(Math.ceil(SHOP_KEYS.length / 5) - 1, m.page + 1); AUD.pop(); break;
       case 'mk-lock': { const D = DECO[h.data]; this.say('Il faut ' + REP[D.lv].at + ' cœurs : « ' + REP[D.lv].name.toLowerCase() + ' ».'); AUD.deny(); break; }
@@ -5550,6 +5810,88 @@ const Market = {
         Deco.startPlace(k, null); break;
       }
     }
+  }
+};
+
+/* ---- 13_menu.js ---- */
+/* ==== 13 · le menu : un carrefour à icônes ====
+   Trois onglets (Refuge, Jouer, Réglages), chacun une grille de grandes tuiles : une petite image, un nom en une ou deux lignes.
+   Les pastilles rouges (« il y a quelque chose à voir ») restent visibles, même sur un onglet qu'on n'a pas ouvert. Les identifiants des
+   boutons n'ont pas changé : seule leur place a bougé. */
+const MENU_TABS = [
+  { n: 'Refuge',   icon: 'heart', hint: 'Vos cochons et leur refuge',     items: ['chambre-open', 'book-open', 'links-open', 'weigh-open', 'adopt-open', 'season-open'] },
+  { n: 'Jouer',    icon: 'dice',  hint: 'Pour le plaisir, sans pression', items: ['plat-open', 'photo-open', 'album-open', 'gallery-open'] },
+  { n: 'Réglages', icon: 'gear',  hint: 'Son, confort et sauvegarde',     items: ['sound', 'comfort-open', 'bu-open', 'settings-open'] }
+];
+const MENU_ITEMS = {
+  'chambre-open':  { l: 'Chambre des petits', art: 'nursery' },
+  'book-open':     { l: 'Carnet',             art: 'book' },
+  'links-open':    { l: 'Liens du refuge',    art: 'links' },
+  'weigh-open':    { l: 'La balance',         art: 'scale' },
+  'adopt-open':    { l: 'Adoptions',          art: 'house' },
+  'season-open':   { l: 'Saison',             art: 'rosette' },
+  'plat-open':     { l: 'Atelier du plat',    art: 'plate' },
+  'photo-open':    { l: 'Photo du soir',      art: 'camera' },
+  'album-open':    { l: 'Album photo',        art: 'album' },
+  'gallery-open':  { l: 'Cochons au hasard',  art: 'dice' },
+  'sound':         { l: 'Son',                art: 'speaker' },
+  'comfort-open':  { l: 'Son et confort',     art: 'sliders' },
+  'bu-open':       { l: 'Sauvegarde et copies', art: 'disk' },
+  'settings-open': { l: 'Réglages',           art: 'gear' }
+};
+const MENU_PAINT = { // chaque image tient dans 16 × 16, en couleurs de la palette
+  book(c) { R(c, 2, 2, 12, 12, 13); R(c, 3, 3, 10, 9, 19); R(c, 3, 3, 1, 9, 18); R(c, 5, 5, 7, 2, 27); R(c, 7, 8, 3, 2, 27); R(c, 3, 12, 10, 1, 29); R(c, 4, 13, 9, 1, 6); },
+  nursery(c) { E(c, 5, 7, 3, 3, 13); E(c, 5, 7, 2, 2, 23); E(c, 11, 7, 3, 3, 13); E(c, 11, 7, 2, 2, 17); P(c, 4, 7, 13); P(c, 6, 7, 13); P(c, 10, 7, 13); P(c, 12, 7, 13);
+    R(c, 1, 9, 14, 6, 13); R(c, 2, 10, 12, 4, 16); R(c, 2, 12, 12, 1, 15); R(c, 5, 10, 1, 4, 15); R(c, 9, 10, 1, 4, 15); R(c, 13, 10, 1, 3, 15); },
+  links(c) { E(c, 4, 11, 4, 4, 13); E(c, 4, 11, 3, 3, 23); E(c, 12, 11, 4, 4, 13); E(c, 12, 11, 3, 3, 17); P(c, 3, 10, 13); P(c, 5, 10, 13); P(c, 11, 10, 13); P(c, 13, 10, 13); R(c, 7, 11, 2, 1, 19); icon(c, 'heart', 5, 1, 28); },
+  house(c) { for (let r = 0; r < 7; r++) { R(c, 7 - r, 1 + r, 2 + 2 * r, 1, 19); P(c, 7 - r, 1 + r, 13); P(c, 8 + r, 1 + r, 13); } R(c, 3, 8, 10, 7, 13); R(c, 4, 8, 8, 6, 29); icon(c, 'heart', 4, 8, 28); },
+  scale(c) { E(c, 8, 3, 3, 2, 13); E(c, 8, 3, 2, 1, 23); P(c, 5, 1, 13); P(c, 11, 1, 13); R(c, 2, 5, 12, 2, 13); R(c, 3, 5, 10, 1, 5); R(c, 1, 7, 14, 8, 13); R(c, 2, 8, 12, 6, 4); R(c, 2, 8, 12, 1, 5); R(c, 4, 9, 8, 4, 13); R(c, 5, 10, 6, 2, 8); R(c, 6, 10, 2, 1, 12); R(c, 9, 11, 1, 1, 12); },
+  rosette(c) { R(c, 4, 9, 4, 7, 13); R(c, 8, 9, 4, 7, 13); R(c, 5, 10, 2, 5, 28); R(c, 9, 10, 2, 5, 28); E(c, 8, 6, 6, 6, 13); E(c, 8, 6, 5, 5, 27); E(c, 8, 6, 3, 3, 29); E(c, 8, 6, 1, 1, 27); },
+  plate(c) { E(c, 8, 10, 7, 5, 13); E(c, 8, 10, 6, 4, 7); E(c, 8, 10, 4, 2, 6); E(c, 6, 8, 2, 2, 10); E(c, 9, 7, 2, 2, 11); E(c, 11, 10, 2, 1, 20); P(c, 5, 6, 9); P(c, 8, 5, 9); },
+  camera(c) { R(c, 5, 2, 6, 3, 13); R(c, 1, 4, 14, 10, 13); R(c, 2, 5, 12, 8, 4); R(c, 2, 5, 12, 1, 5); E(c, 8, 9, 3, 3, 13); E(c, 8, 9, 2, 2, 25); P(c, 7, 8, 26); P(c, 12, 6, 27); },
+  album(c) { R(c, 2, 1, 12, 14, 13); R(c, 3, 2, 10, 12, 7); R(c, 4, 3, 8, 7, 26); R(c, 4, 8, 8, 2, 10); R(c, 4, 9, 8, 1, 9); E(c, 10, 5, 1, 1, 27); R(c, 4, 11, 6, 1, 17); R(c, 4, 12, 4, 1, 17); },
+  dice(c) { R(c, 2, 2, 12, 12, 13); R(c, 3, 3, 10, 10, 7); R(c, 4, 4, 2, 2, 19); R(c, 10, 4, 2, 2, 19); R(c, 7, 7, 2, 2, 19); R(c, 4, 10, 2, 2, 19); R(c, 10, 10, 2, 2, 19); R(c, 3, 12, 10, 1, 6); },
+  speaker(c, on) { R(c, 2, 6, 3, 4, 13); R(c, 5, 5, 2, 6, 13); R(c, 7, 3, 2, 10, 13); R(c, 3, 7, 2, 2, 17); R(c, 5, 6, 2, 4, 17); R(c, 7, 4, 1, 8, 17);
+    if (on) { R(c, 10, 6, 1, 4, 25); R(c, 12, 4, 1, 8, 25); R(c, 14, 2, 1, 12, 26); } else { L(c, 10, 5, 14, 11, 28); L(c, 14, 5, 10, 11, 28); L(c, 11, 5, 15, 11, 28); L(c, 15, 5, 11, 11, 28); } },
+  sliders(c) { R(c, 2, 4, 12, 1, 13); R(c, 2, 8, 12, 1, 13); R(c, 2, 12, 12, 1, 13); R(c, 10, 2, 3, 5, 13); R(c, 11, 3, 1, 3, 28); R(c, 4, 6, 3, 5, 13); R(c, 5, 7, 1, 3, 27); R(c, 8, 10, 3, 5, 13); R(c, 9, 11, 1, 3, 25); },
+  disk(c) { R(c, 2, 2, 12, 12, 13); R(c, 3, 3, 10, 10, 25); R(c, 5, 3, 6, 4, 5); R(c, 9, 4, 1, 2, 13); R(c, 5, 9, 6, 5, 7); R(c, 6, 10, 4, 1, 17); R(c, 6, 12, 4, 1, 17); },
+  gear(c) { R(c, 7, 1, 2, 3, 13); R(c, 7, 12, 2, 3, 13); R(c, 1, 7, 3, 2, 13); R(c, 12, 7, 3, 2, 13); R(c, 3, 3, 2, 2, 13); R(c, 11, 3, 2, 2, 13); R(c, 3, 11, 2, 2, 13); R(c, 11, 11, 2, 2, 13); E(c, 8, 8, 5, 5, 13); E(c, 8, 8, 4, 4, 5); E(c, 8, 8, 2, 2, 13); E(c, 8, 8, 1, 1, 29); }
+};
+const Menu = {
+  tab: 0, cache: {},
+  art(name, on) { const k = name + (on ? '+' : ''); return this.cache[k] || (this.cache[k] = bake(16, 16, c => MENU_PAINT[name](c, on))); },
+  tabOf(id) { return MENU_TABS.findIndex(t => t.items.indexOf(id) >= 0); },
+  show(id) { const t = id ? this.tabOf(id) : -1; if (t >= 0) this.tab = t; UI.close(); UI.menu = true; }, // ouvre le menu, sur l'onglet qui porte ce bouton
+  dots(st) {
+    return { 'season-open': Season.contestDue(st) || st.sea.obj.some(o => !o.d && Season.prog(o) >= o.t), 'chambre-open': !!(st.nursery || Life.nameless(st).length),
+      'book-open': !!Life.unread(st), 'plat-open': !!Plat.avail().ok, 'adopt-open': st.reqs.length > 0, 'weigh-open': Weigh.due(st).length > 0 };
+  },
+  draw(ctx) {
+    const st = GAME.state, on = !!st.settings.sound, dots = this.dots(st), tab = clamp(this.tab | 0, 0, MENU_TABS.length - 1);
+    UI.reg('menu-close', 0, 0, G.W, G.H, 'bg'); dimLayer(ctx);
+    const pw = 170, ph = 259, px = 3, py = BAR_Y - ph - 6, dot = (bx, by) => { R(ctx, bx, by, 7, 7, 13); R(ctx, bx + 1, by + 1, 5, 5, 28); };
+    UI.reg('menu', px, py, pw, ph); panel(ctx, px, py, pw, ph);
+    const fy = py + 35, fh = 192;
+    R(ctx, px + 4, fy, pw - 8, fh, 13); R(ctx, px + 5, fy + 1, pw - 10, fh - 2, 17);
+    MENU_TABS.forEach((t, i) => {
+      const x = px + 5 + i * 54, y = py + 8, sel = i === tab, pr = UI.isPressed('menu-tab', i);
+      R(ctx, x, y, 52, sel ? 27 : 25, 13); R(ctx, x + 1, y + 1, 50, sel ? 26 : 24, sel ? 17 : pr ? 24 : 16); if (!sel) R(ctx, x + 1, y + 1, 50, 1, 17);
+      const ic = ICON[t.icon]; icon(ctx, t.icon, x + ((52 - ic[0].length) >> 1), y + 4 + ((7 - ic.length) >> 1) + (pr ? 1 : 0), sel ? 19 : 13);
+      ctext(ctx, t.n, x + 26, y + 14 + (pr ? 1 : 0), sel ? 13 : 14);
+      if (!sel && t.items.some(id => dots[id])) dot(x + 43, y - 3);
+      UI.reg('menu-tab', x, y, 52, 26, i);
+    });
+    ctext(ctx, MENU_TABS[tab].hint, px + (pw >> 1), fy + 5, 13);
+    MENU_TABS[tab].items.forEach((id, i) => {
+      const it = MENU_ITEMS[id], x = px + 6 + (i & 1) * 82, y = fy + 16 + (i >> 1) * 58, pr = UI.isPressed(id), lab = id === 'sound' ? 'Son : ' + (on ? 'oui' : 'non') : it.l;
+      R(ctx, x, y, 78, 56, 13); R(ctx, x + 1, y + 1, 76, 54, pr ? 24 : 29); R(ctx, x + 1, y + 1, 76, 1, 7);
+      ctx.drawImage(this.art(it.art, id === 'sound' ? on : false), 0, 0, 16, 16, x + 23, y + 3 + (pr ? 1 : 0), 32, 32);
+      const L2 = FONT.wrap(lab, 72).slice(0, 2), ly = L2.length > 1 ? y + 36 : y + 42;
+      L2.forEach((l, j) => ctext(ctx, l, x + 39, ly + j * 10 + (pr ? 1 : 0), 13));
+      if (dots[id]) dot(x + 78 - 10, y + 3);
+      UI.reg(id, x, y, 78, 56, 'm');
+    });
+    UI.btn(ctx, 'menu-close', px + (pw >> 1) - 30, py + ph - 27, 60, 18, 'Fermer', 'm');
   }
 };
 
@@ -5627,6 +5969,7 @@ const Nurs = {
   // ---------- gestes ----------
   act(h) {
     const st = GAME.state, n = UI.nurs;
+    if (!n) return;
     switch (h.id) {
       case 'nu-close': UI.nurs = null; AUD.back(); break;
       case 'nu-pick': if (Life.canPair(st).ok) { n.mode = 'pick'; n.sel = []; AUD.pop(); } break;
@@ -5684,7 +6027,7 @@ const Nurs = {
       const col = i & 1, row = i >> 1, x = px + 8 + col * 73, y = py + 42 + row * (th + 2), on = n.sel.indexOf(p.id) >= 0, pr = UI.isPressed('nu-sel', p.id);
       R(ctx, x, y, 71, th, on ? 28 : 13); R(ctx, x + 1, y + 1, 69, th - 2, pr ? 17 : on ? 24 : 29);
       miniPig(ctx, p, x + 35, y + 24, 1, 'stand');
-      const nm = p.name; FONT.draw(ctx, nm, x + ((71 - FONT.width(nm)) >> 1), y + th - 10, 13, 1);
+      const nm = fitText(p.name, 65); FONT.draw(ctx, nm, x + ((71 - FONT.width(nm)) >> 1), y + th - 10, 13, 1);
       if (on) S(ctx, FXS.heart, x + 3, y + 3, { '#': 28 });
       UI.reg('nu-sel', x, y, 71, th, p.id);
     });
@@ -5807,7 +6150,7 @@ Object.assign(Nurs, {
     }
     if (b.step === 'name') {
       const pig = this.cur(); if (!pig) { b.step = 'done'; return; }
-      const h = 8 + 12 + 6 + 56 + 4 + 22 + 4 + 18 + 4 + 51 + 4 + 18 + 4 + 18 + 9, py = clamp(Math.round((BAR_Y - h) / 2), 4, 40);
+      const h = 8 + 12 + 6 + 56 + 4 + 22 + 4 + 18 + 4 + 57 + 4 + 18 + 4 + 18 + 9, py = clamp(Math.round((BAR_Y - h) / 2), 4, 40);
       UI.reg('nb-panel', px, py, pw, h); panel(ctx, px, py, pw, h);
       ctext(ctx, 'Nommer ' + (b.ids.length > 1 ? 'le petit ' + (b.i + 1) + ' / ' + b.ids.length : 'le petit'), px + (pw >> 1), py + 8, 13); R(ctx, px + 22, py + 19, pw - 44, 1, 17);
       let y = py + 26; drawPortrait(ctx, pig, px + 22, y, 116, 56, 'stand', ((UI.t / 1.2) | 0) & 1); y += 60;
@@ -5817,11 +6160,11 @@ Object.assign(Nurs, {
       if (!this.typing) { R(ctx, px + 8, y - 2, 144, 18, 17); R(ctx, px + 9, y - 1, 142, 16, 7); FONT.draw(ctx, nm, px + 8 + ((144 - FONT.width(nm, sc)) >> 1), y + (sc === 2 ? 0 : 4), 13, sc); }
       y += 22;
       b.sug.forEach((n, i) => {
-        const x = px + 8 + (i & 1) * 73, yy = y + (i >> 1) * 17, on = n === b.name, pr = UI.isPressed('nb-chip', n);
-        R(ctx, x, yy, 71, 15, on ? 28 : 13); R(ctx, x + 1, yy + 1, 69, 13, pr ? 17 : on ? 24 : 29); FONT.draw(ctx, n, x + ((71 - FONT.width(n)) >> 1), yy + 4, 13, 1);
-        UI.reg('nb-chip', x, yy, 71, 15, n);
+        const x = px + 8 + (i & 1) * 73, yy = y + (i >> 1) * 19, on = n === b.name, pr = UI.isPressed('nb-chip', n);
+        R(ctx, x, yy, 71, 18, on ? 28 : 13); R(ctx, x + 1, yy + 1, 69, 16, pr ? 17 : on ? 24 : 29); const cn = fitText(n, 65); FONT.draw(ctx, cn, x + ((71 - FONT.width(cn)) >> 1), yy + 5, 13, 1);
+        UI.reg('nb-chip', x, yy, 71, 18, n);
       });
-      y += 51 + 4;
+      y += 57 + 4;
       UI.btn(ctx, 'nb-roll', px + 8, y, 71, 18, 'Autres noms', 'nb'); UI.btn(ctx, 'nb-type', px + 81, y, 71, 18, 'Écrire…', 'nb'); y += 22;
       UI.btn(ctx, 'nb-ok', px + (pw >> 1) - 44, y, 88, 18, 'Valider', 'nb');
       return;
@@ -6066,18 +6409,19 @@ const Photo = {
     let ty = y + it.h + pad[3] + 8;
     const lines = it.k ? [MOMENTS[it.k].name, 'Une soirée rare'] : (it.n.length ? FONT.wrap(it.n.join(', '), 140) : ['Le Clos, au soir']);
     lines.slice(0, 2).forEach((l, i) => ctext(ctx, l, cx, ty + i * 11, i === 0 ? 13 : 14)); ty += 26;
-    UI.btn(ctx, 'al-pprev', cx - 52, ty, 26, 16, '', 'p'); UI.btn(ctx, 'al-pnext', cx + 26, ty, 26, 16, '', 'n');
-    icon(ctx, 'left', cx - 41, ty + 5, 13); icon(ctx, 'right', cx + 37, ty + 5, 13); ctext(ctx, (a.view + 1) + ' / ' + items.length, cx, ty + 4, 14);
+    UI.btn(ctx, 'al-pprev', cx - 52, ty, 26, 18, '', 'p'); UI.btn(ctx, 'al-pnext', cx + 26, ty, 26, 18, '', 'n');
+    icon(ctx, 'left', cx - 41, ty + 6, 13); icon(ctx, 'right', cx + 37, ty + 6, 13); ctext(ctx, (a.view + 1) + ' / ' + items.length, cx, ty + 5, 14);
     const by = py + ph - 26;
     if (a.confirm) {
       ctext(ctx, 'Supprimer cette photo ?', cx, by - 15, 19);
-      UI.btn(ctx, 'al-delyes', px + 8, by, 72, 18, 'Oui, supprimer', 'b'); UI.btn(ctx, 'al-delno', px + pw - 80, by, 72, 18, 'Non, garder', 'b');
+      UI.btn(ctx, 'al-delyes', px + 6, by, 84, 18, 'Oui, supprimer', 'b'); UI.btn(ctx, 'al-delno', px + pw - 78, by, 72, 18, 'Non, garder', 'b');
     } else {
       UI.btn(ctx, 'al-frame', px + 6, by, 48, 18, 'Cadre', 'b'); UI.btn(ctx, 'al-del', px + 58, by, 52, 18, 'Retirer', 'b'); UI.btn(ctx, 'al-back', px + 114, by, 48, 18, 'Retour', 'b');
     }
   },
   act(h) {
     const id = h.id, a = UI.album;
+    if (id.slice(0, 3) === 'al-' && !a) return; if (id.slice(0, 3) === 'ph-' && !UI.photo) return; // touche tardive : l'écran est déjà fermé
     switch (id) {
       case 'ph-stop': this.stop(); break;
       case 'ph-style': { const v = UI.photo; v.style = (v.style + 1) % FRAMES.length; this.lastStyle = v.style; AUD.pop(); break; }
@@ -6096,6 +6440,422 @@ const Photo = {
     }
   }
 };
+
+/* ---- 13_plat.js ---- */
+/* ==== 13 · l'atelier du plat : un plat de légumes par jour, pour tout le refuge ====
+   Quatre gestes sans échec possible (laver, couper, dresser, décorer) ; le plat est posé sur la gamelle, chaque cochon vient y goûter.
+   Un plat plus soigné fait un peu plus plaisir, jamais l'inverse. Les recettes se découvrent (carnet de dix pages).
+   Données : st.plat = { d: jour du dernier plat, cur: le plat du jour, book: { recette: fois } }
+   cur = { d, ing: [3 légumes], lv: 1 à 3, rid: recette, arr: [[x, y] × 3] (position des tas sur l'assiette), gk, gx, gy (décor), eaten: [ids] } */
+
+const PLAT_FIRST_DAY = 3;
+const PLAT_COL = { poivron: 'orange', carotte: 'orange', pissenlit: 'jaune', endive: 'blanc', fenouil: 'blanc', 'céleri': 'blanc',
+  concombre: 'vert', courgette: 'vert', laitue: 'vert', persil: 'vert', coriandre: 'vert', basilic: 'vert', brocoli: 'vert' };
+const PLAT_HERB = ['persil', 'coriandre', 'basilic'];
+const PLAT_LEAF = ['laitue', 'endive', 'pissenlit'];
+const PLAT_CROQ = ['carotte', 'céleri', 'fenouil', 'poivron', 'concombre'];
+const PLAT_SHAPE = { poivron: 'bat', concombre: 'rond', persil: 'feuille', coriandre: 'feuille', laitue: 'feuille', fenouil: 'bat', 'céleri': 'bat',
+  courgette: 'rond', basilic: 'feuille', pissenlit: 'feuille', carotte: 'rond', brocoli: 'fleur', endive: 'feuille' };
+const PLAT_LV = ['', 'Un plat simple', 'Un plat soigné', 'Un plat magnifique !'];
+const PLAT_GARN = ['persil', 'basilic', 'fleur']; // persil et basilic sont de vraies herbes pour cochon d'Inde, la fleur est celle du pissenlit
+const PLAT_GARN_NAME = { persil: 'Persil', basilic: 'Basilic', fleur: 'Fleur' };
+const PLAT_PLATE = { cx: 84, cy: 112, rx: 66, ry: 36 }; // l'assiette de l'atelier, en repère « panneau » (x - 4, y - 4)
+
+// les recettes, de la plus rare à la plus commune : la première qui convient est celle qu'on découvre
+const PLAT_RECIPES = [
+  { id: 'trio',      name: 'Trio d’herbes',      line: 'Persil, coriandre et basilic : tout le jardin aromatique.', hint: 'Les trois herbes du potager, ensemble.', ok: g => PLAT_HERB.every(h => g.has(h)) },
+  { id: 'soleil',    name: 'Plat soleil',        line: 'Du pissenlit et de l’orange : un plat qui sent l’été.',    hint: 'Du jaune et de l’orange.',               ok: g => g.has('pissenlit') && g.cols.has('orange') },
+  { id: 'arc',       name: 'Arc-en-ciel',        line: 'Trois couleurs bien différentes dans la même assiette.',   hint: 'Trois couleurs bien différentes.',        ok: g => g.cols.size === 3 },
+  { id: 'vert',      name: 'Tout vert',          line: 'Rien que du vert : le plat préféré des prés.',             hint: 'Rien que du vert.',                      ok: g => g.cols.size === 1 && g.cols.has('vert') },
+  { id: 'fraicheur', name: 'Salade fraîcheur',   line: 'Du croquant et une herbe : ça sent la rosée.',             hint: 'Du concombre ou de la laitue, et une herbe.', ok: g => (g.has('concombre') || g.has('laitue')) && g.herbs >= 1 },
+  { id: 'herbes',    name: 'Herbes folles',      line: 'Deux herbes, et ça embaume tout le refuge.',               hint: 'Deux herbes aromatiques.',               ok: g => g.herbs >= 2 },
+  { id: 'croquant',  name: 'Croquant du matin',  line: 'Ça craque sous la dent : de quoi user ses petites dents.', hint: 'Deux légumes bien croquants.',           ok: g => g.croq >= 2 },
+  { id: 'feuilles',  name: 'Salade de feuilles', line: 'Des feuilles tendres, douces et fraîches.',                hint: 'Deux légumes à feuilles.',               ok: g => g.leaf >= 2 },
+  { id: 'brocoli',   name: 'Petits arbres',      line: 'Du brocoli : une forêt miniature à croquer.',              hint: 'Du brocoli, tout simplement.',           ok: g => g.has('brocoli') },
+  { id: 'jardinier', name: 'Plat du jardinier',  line: 'Un peu de tout, du potager à l’assiette.',                 hint: 'Un peu de tout.',                        ok: () => true }
+];
+const PLAT_REAL = ['Pour de vrais cochons d’Inde',
+  'À ne jamais donner : oignon, ail, poireau, ciboulette, pomme de terre, avocat, chocolat, rhubarbe, feuilles de tomate.',
+  'Les légumes du jeu sont des classiques, à donner en petite quantité. Un vrai cochon mange surtout du foin, avec un peu de légumes frais chaque jour.',
+  'Au moindre doute, demandez à un vétérinaire.'];
+
+const Plat = {
+  // ----- le recensement des ingrédients et le choix de la recette -----
+  info(ing) {
+    const g = { cols: new Set(), herbs: 0, croq: 0, leaf: 0, has: v => ing.indexOf(v) >= 0 };
+    ing.forEach(v => { g.cols.add(PLAT_COL[v]); if (PLAT_HERB.indexOf(v) >= 0) g.herbs++; if (PLAT_CROQ.indexOf(v) >= 0) g.croq++; if (PLAT_LEAF.indexOf(v) >= 0) g.leaf++; });
+    return g;
+  },
+  recipe(ing) { const g = this.info(ing); return PLAT_RECIPES.find(r => r.ok(g)); },
+  recipeById(id) { return PLAT_RECIPES.find(r => r.id === id) || null; },
+  // ----- l'état -----
+  S() { const st = GAME.state; return st ? (st.plat || (st.plat = { d: -1, cur: null, book: {} })) : { d: -1, cur: null, book: {} }; },
+  cur() { const st = GAME.state, c = this.S().cur; return st && c && c.d === st.day ? c : null; },
+  served() { return !!this.cur(); },
+  known() { const b = this.S().book; return PLAT_RECIPES.filter(r => (b[r.id] | 0) > 0).length; },
+  avail() { // { ok, why } : le plat se prépare une fois par jour, pendant la journée, à partir du jour 3
+    const st = GAME.state, ph = st.phase | 0;
+    if (st.day < PLAT_FIRST_DAY) return { ok: false, why: 'L’atelier ouvre au jour ' + PLAT_FIRST_DAY + '.' };
+    if (this.cur()) return { ok: false, why: 'Le plat du jour est servi. À demain !' };
+    if (ph === 0) return { ok: false, why: 'Après les soins du matin, pendant la journée.' };
+    if (ph === 2) return { ok: false, why: 'Le soir est calme. Rendez-vous demain.' };
+    return { ok: true, why: '' };
+  },
+  tap() { const a = this.avail(); if (a.ok) this.open(); else { AUD.back(); UI.toast('Atelier du plat', a.why, 'info'); } },
+  // ----- la mise en service : le plat est prêt, on le pose à la gamelle -----
+  serve(ing, lv, arr, gk, gx, gy) {
+    const st = GAME.state, S = this.S(), r = this.recipe(ing), first = !(S.book[r.id] | 0);
+    S.book[r.id] = Math.min(999, (S.book[r.id] | 0) + 1); S.d = st.day;
+    S.cur = { d: st.day, ing: ing.slice(), lv: lv, rid: r.id, arr: arr.map(a => [a[0], a[1]]), gk: gk || null, gx: gx | 0, gy: gy | 0, eaten: [], done: false };
+    Save.dirty();
+    return { r: r, first: first };
+  },
+  // ----- les cochons : ils viennent goûter, un par un, à la gamelle -----
+  spots(W) {
+    if (this._w !== W) { this._w = W; this._sp = (W.spots.eat || []).filter(s => s.what === 'gamelle').map(s => ({ x: s.x, y: s.y, face: s.face, what: 'plat' })); }
+    return this._sp;
+  },
+  weight(e) { // un plat servi, pas encore goûté : l'envie d'y aller passe devant le reste
+    const c = this.cur(); if (!c || ((GAME.state.phase | 0) !== 1) || e.nd || c.eaten.indexOf(e.pig.id) >= 0) return 0;
+    return 60;
+  },
+  ate(e) { // le cochon a fini sa part : sa réaction dépend de ses goûts, jamais d'une punition
+    const c = this.cur(), pig = e.pig; if (!c || c.eaten.indexOf(pig.id) >= 0) return;
+    c.eaten.push(pig.id); const nm = pig.name, love = c.ing.indexOf(pig.fav) >= 0, aside = c.ing.indexOf(pig.hate) >= 0;
+    pig.bond = (pig.bond | 0) + 1 + (love ? 1 : 0) + (c.lv >= 2 ? 1 : 0);
+    let g = 1 + (love ? 1 : 0);
+    if (love) {
+      AUD.wheek(pig, 1, e.x); for (let i = 0; i < 4; i++) FX.heart(e.x + (i - 1.5) * 6, e.y - 16 - (i % 2) * 4);
+      if (!pig.kfav) { pig.kfav = true; UI.toast('Coup de cœur !', nm + ' adore ' + VEG_ART[pig.fav] + ' !', 'info'); AUD.chime(); }
+    } else { AUD.purr(pig, 0.9, 0.05, e.x); FX.heart(e.x, e.y - 20); }
+    if (aside) {
+      FX.say(e.x + e.face * 6, e.y - 24, '…', 3);
+      if (!pig.khate) { pig.khate = true; UI.toast('Mis de côté', nm + ' met ' + VEG_ART[pig.hate] + ' de côté et mange le reste.', 'info'); }
+    }
+    Care.gain(g, e.x, e.y - 22); Save.dirty();
+    if (!c.done && GAME.state.pigs.every(p => c.eaten.indexOf(p.id) >= 0)) {
+      c.done = true; UI.toast('Assiette vide !', 'Tout le monde s’est régalé.', 'info');
+      if (c.lv >= 3) { Care.gain(3, e.x, e.y - 30); Care.popcorn(e); }
+    }
+  },
+  night() { const S = this.S(); S.cur = null; } // au changement de jour, l'assiette est lavée
+};
+
+// ----- le dessin des morceaux, des tas et de l'assiette (aussi utilisé par le monde) -----
+const PLAT_BITS = [[0, 0], [-7, -3], [6, -5], [-5, 5], [7, 4], [0, -8], [2, 8], [-10, 1], [11, -1]]; // où tombent les morceaux d'un tas
+Plat.bit = function (ctx, v, x, y, i) { // un morceau de légume : sa forme dépend de l'espèce, ses couleurs sont celles de ses miettes
+  const c = VEG_CRUMB[v] || [9, 10, 11], s = PLAT_SHAPE[v] || 'rond';
+  if (s === 'rond') { E(ctx, x, y, 3.3, 2.9, c[0]); E(ctx, x, y, 2.6, 2.2, c[1]); P(ctx, x - 1, y - 1, c[2]); P(ctx, x, y - 1, c[2]); }
+  else if (s === 'feuille') { E(ctx, x, y, 4, 2.4, c[0]); E(ctx, x, y, 3.2, 1.7, c[1]); P(ctx, x - 1 + (i & 1), y, c[2]); P(ctx, x + (i & 1), y - 1, c[2]); }
+  else if (s === 'bat') { R(ctx, x - 4, y - 1, 8, 3, c[0]); R(ctx, x - 4, y - 1, 8, 2, c[1]); R(ctx, x - 3, y - 1, 4, 1, c[2]); }
+  else { E(ctx, x, y - 1, 3.2, 2.8, c[1]); P(ctx, x - 1, y - 2, c[2]); P(ctx, x, y - 3, c[2]); R(ctx, x, y + 1, 1, 2, c[0]); P(ctx, x + 2, y - 1, c[0]); }
+};
+Plat.heap = function (ctx, v, cx, cy, n) { // un tas de morceaux, centré en (cx, cy)
+  n = n == null ? 7 : n; for (let i = 0; i < n; i++) this.bit(ctx, v, cx + PLAT_BITS[i][0], cy + PLAT_BITS[i][1], i);
+};
+Plat.garnish = function (ctx, k, x, y) { // le petit décor posé sur le plat (7 × 7)
+  if (k === 'persil') { L(ctx, x, y + 3, x, y - 2, 9); [[-2, -2], [2, -2], [-2, 0], [2, 0], [0, -3]].forEach(p => { E(ctx, x + p[0], y + p[1], 1.5, 1.3, 10); P(ctx, x + p[0], y + p[1], 11); }); }
+  else if (k === 'basilic') { E(ctx, x - 2, y, 2.6, 1.8, 9); E(ctx, x + 2, y - 1, 2.6, 1.8, 10); P(ctx, x - 3, y - 1, 11); P(ctx, x + 1, y - 2, 11); L(ctx, x - 1, y + 2, x + 1, y, 9); }
+  else { for (let a = 0; a < 8; a++) { const t = a / 8 * 6.2832; P(ctx, Math.round(x + Math.cos(t) * 2.6), Math.round(y + Math.sin(t) * 2.6), 27); } E(ctx, x, y, 1.7, 1.7, 20); P(ctx, x, y, 21); }
+};
+Plat.plate = function (ctx, cx, cy, rx, ry) { // l'assiette : bord clair, fond blanc, fine ombre
+  E(ctx, cx, cy + 2, rx, ry, 3); E(ctx, cx, cy, rx, ry, 5); E(ctx, cx, cy, rx - 3, ry - 2, 7); E(ctx, cx, cy, rx - 12, ry - 8, 6); E(ctx, cx, cy - 1, rx - 13, ry - 9, 7);
+};
+Plat.worldArt = function () { // le plat posé à la gamelle : petit, mais on y reconnaît les trois tas
+  const c = this.cur(); if (!c) return null; const key = c.ing.join() + '|' + c.arr.join() + '|' + c.gk + c.gx + c.gy;
+  if (this._art && this._art.key === key) return this._art.c;
+  const R2 = PLAT_PLATE, art = bake(20, 12, x => {
+    E(x, 10, 6.5, 9.4, 4.8, 3); E(x, 10, 5.5, 9.4, 4.8, 5); E(x, 10, 5.5, 8.2, 3.8, 7); E(x, 10, 5.5, 6, 2.8, 6); E(x, 10, 5, 5.5, 2.4, 7);
+    c.ing.forEach((v, i) => { const a = c.arr[i], hx = Math.round(10 + a[0] / R2.rx * 6), hy = Math.round(5.5 + a[1] / R2.ry * 2.6), k = VEG_CRUMB[v] || [9, 10, 11];
+      E(x, hx, hy, 2.5, 1.7, k[1]); R(x, hx - 2, hy, 5, 1, k[0]); P(x, hx - 1, hy - 1, k[2]); P(x, hx + 1, hy - 1, k[2]); });
+    if (c.gk) { const gx = Math.round(10 + c.gx / R2.rx * 6), gy = Math.round(5.5 + c.gy / R2.ry * 2.6); P(x, gx, gy, c.gk === 'fleur' ? 27 : 10); P(x, gx + 1, gy, c.gk === 'fleur' ? 20 : 9); }
+  });
+  this._art = { key: key, c: art }; return art;
+};
+
+/* ---- 13_platui.js ---- */
+/* ==== 13 · l'atelier du plat : les écrans et les gestes (laver, couper, dresser, décorer) ====
+   Tout est en coordonnées d'écran du jeu (176 × 320). Le panneau occupe x 4 à 172, y 4 à 312.
+   Les gestes passent par Care.press / move / release (comme la pose d'un objet) ; les boutons par UI.act (préfixe « pt- »). */
+
+const PT = { x: 4, y: 4, w: 168, h: 308, mid: 88, by: 285 }; // le panneau, et la ligne des boutons du bas
+const PT_STEPS = ['pick', 'wash', 'cut', 'dress', 'garnish', 'done'];
+const PT_STEP_NAME = { pick: 'Choisir trois légumes', wash: 'Laver', cut: 'Couper', dress: 'Dresser', garnish: 'Décorer', done: 'Servi !' };
+const PT_CLUMP = [[-14, -4], [10, -2], [-1, 9]]; // quand on passe le dressage : trois tas serrés au milieu (jamais une erreur, juste moins joli)
+const PT_CUT_X0 = 49, PT_CUT_Y0 = 100, PT_CUT_S = 6; // le légume de la découpe : 13 × 13 pixels, agrandi six fois
+const PT_GUIDE = { x0: 22, x1: 154, y: 139, amp: 8, freq: 0.1 };
+
+const ptCap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+Object.assign(Plat, {
+  // ----- ouverture, fermeture, navigation -----
+  open() { UI.close(); UI.plat = { step: 'pick', sel: [], t: 0, fx: [], down: null, drag: null, pg: 0, from: 'pick', res: null }; AUD.pop(); UI.hintOnce('plat'); },
+  back() { const p = UI.plat; if (!p) return; if (p.step === 'book') { p.step = p.from; p.t = 0; p.fx = []; AUD.back(); } else { UI.plat = null; AUD.back(); } },
+  go(step) {
+    const p = UI.plat; if (!p) return; p.step = step; p.t = 0; p.down = null; p.drag = null; p.fx = [];
+    if (step === 'wash') { p.wash = [0, 0, 0]; p.washDone = 0; }
+    if (step === 'cut') { p.ci = 0; p.neat = [0, 0, 0]; this.cutReset(p); }
+    if (step === 'dress') { p.heap = [null, null, null]; p.spread = false; }
+    if (step === 'garnish') { p.gk = p.gk || 'persil'; p.g = null; }
+    AUD.pop();
+  },
+  cutReset(p) { p.cut = [0, 0, 0, 0, 0, 0]; p.goodN = 0; p.cutDone = 0; },
+  // ----- le plat qu'on prépare -----
+  placed(p) { return p.heap && p.heap.every(h => !!h); },
+  spreadOk(p) { const h = p.heap; if (!this.placed(p)) return false; for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) if (Math.hypot(h[i].x - h[j].x, h[i].y - h[j].y) < 34) return false; return true; },
+  level(p) { // 1 : simple, 2 : soigné, 3 : magnifique. Sauter un geste ne fait jamais rater le plat : il reste simple.
+    const careful = p.neat.filter(n => n >= 0.6).length >= 2, pts = (careful ? 1 : 0) + (p.spread ? 1 : 0) + (p.g ? 1 : 0);
+    return pts >= 3 ? 3 : pts >= 2 ? 2 : 1;
+  },
+  finish() {
+    const p = UI.plat, arr = p.heap.map(h => [Math.round(h.x), Math.round(h.y)]), lv = this.level(p);
+    const r = this.serve(p.sel, lv, arr, p.g ? p.gk : null, p.g ? p.g.x : 0, p.g ? p.g.y : 0);
+    p.res = { r: r.r, first: r.first, lv: lv, arr: arr }; this.go('done');
+    AUD.fanfare(); for (let i = 0; i < 6; i++) p.fx.push({ k: 's', x: 40 + Math.random() * 96, y: 70 + Math.random() * 60, t: -Math.random() * 0.5, dur: 0.7, vy: -6 });
+    if (r.first) { Care.gain(3, PT.mid, 130); UI.toast('Nouvelle recette !', r.r.name + ' est dans le carnet.', 'info'); }
+  },
+  // ----- le temps : le geste suivant arrive tout seul quand le précédent est fini -----
+  update(dt) {
+    const p = UI.plat; if (!p) return; p.t += dt;
+    p.fx = p.fx.filter(f => { f.t += dt; return f.t < f.dur; });
+    if (p.step === 'wash' && p.washDone && p.t - p.washDone > 0.7) this.go('cut');
+    if (p.step === 'cut' && p.cutDone && p.t - p.cutDone > 0.95) {
+      p.neat[p.ci] = p.goodN / 6;
+      if (p.ci < 2) { p.ci++; this.cutReset(p); } else this.go('dress');
+    }
+  },
+  // ----- les boutons -----
+  act(h) {
+    const p = UI.plat; if (!p) return;
+    switch (h.id) {
+      case 'pt-close': UI.plat = null; AUD.back(); break;
+      case 'pt-back': this.back(); break;
+      case 'pt-veg': { const i = p.sel.indexOf(h.data); if (i >= 0) p.sel.splice(i, 1); else { if (p.sel.length >= 3) p.sel.shift(); p.sel.push(h.data); } AUD.pop(); break; }
+      case 'pt-rand': { const pool = VEG.slice(), o = []; while (o.length < 3) o.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]); p.sel = o; AUD.pop(); break; }
+      case 'pt-go': if (p.sel.length === 3) this.go('wash'); break;
+      case 'pt-skip': {
+        if (p.step === 'wash') this.go('cut');
+        else if (p.step === 'cut') { p.neat = [0, 0, 0]; this.go('dress'); }
+        else if (p.step === 'dress') { p.heap = PT_CLUMP.map(a => ({ x: a[0], y: a[1] })); p.spread = false; this.go('garnish'); }
+        break;
+      }
+      case 'pt-garn': if (this.placed(p)) { p.spread = this.spreadOk(p); this.go('garnish'); } break;
+      case 'pt-serve': this.finish(); break;
+      case 'pt-gk': p.gk = h.data; AUD.pop(); break;
+      case 'pt-book': p.from = p.step; p.step = 'book'; p.pg = 0; p.t = 0; p.fx = []; AUD.pop(); break;
+      case 'pt-prev': p.pg = (p.pg + 2) % 3; AUD.pop(); break;
+      case 'pt-nextpg': p.pg = (p.pg + 1) % 3; AUD.pop(); break;
+    }
+  },
+  // ----- les gestes -----
+  inPlate(x, y, m) { const P = PT.mid, cy = PT.y + PLAT_PLATE.cy, ex = (x - P) / (PLAT_PLATE.rx + (m || 0)), ey = (y - cy) / (PLAT_PLATE.ry + (m || 0)); return ex * ex + ey * ey <= 1; },
+  clampPlate(x, y, rx, ry) { const cx = PT.mid, cy = PT.y + PLAT_PLATE.cy; let dx = x - cx, dy = y - cy; const k = (dx / rx) * (dx / rx) + (dy / ry) * (dy / ry); if (k > 1) { const s = 1 / Math.sqrt(k); dx *= s; dy *= s; } return { x: Math.round(dx), y: Math.round(dy) }; },
+  pileX(i) { return PT.mid + (i - 1) * 52; },
+  pileY() { return PT.y + 190; },
+  press(x, y) {
+    const p = UI.plat; if (!p) return false; p.down = null; p.drag = null;
+    if (p.step === 'wash') { if (y >= 82 && y < 190) { p.down = { lx: x, ly: y }; return true; } }
+    else if (p.step === 'cut') { if (y >= 80 && y < 202) { p.down = { lx: x, ly: y }; return true; } }
+    else if (p.step === 'dress') {
+      for (let i = 0; i < 3; i++) { const h = p.heap[i]; if (h && Math.hypot(PT.mid + h.x - x, PT.y + PLAT_PLATE.cy + h.y - 6 - y) < 14) { p.drag = { i: i, x: x, y: y - 12 }; p.down = {}; return true; } }
+      for (let i = 0; i < 3; i++) if (!p.heap[i] && Math.hypot(this.pileX(i) - x, this.pileY() - y) < 20) { p.drag = { i: i, x: x, y: y - 12 }; p.down = {}; AUD.pop(); return true; }
+    } else if (p.step === 'garnish') { if (this.inPlate(x, y, 4)) { p.down = {}; this.garnishAt(p, x, y); return true; } }
+    return false;
+  },
+  move(x, y) {
+    const p = UI.plat; if (!p || !p.down) return;
+    if (p.step === 'wash') this.washMove(p, x, y); else if (p.step === 'cut') this.cutMove(p, x, y);
+    else if (p.step === 'dress' && p.drag) { p.drag.x = x; p.drag.y = y - 12; }
+    else if (p.step === 'garnish') this.garnishAt(p, x, y);
+  },
+  release(x, y) {
+    const p = UI.plat; if (!p || !p.down) return false;
+    if (p.step === 'dress' && p.drag) {
+      const d = p.drag, i = d.i; p.drag = null;
+      if (this.inPlate(d.x, d.y, 2)) { const q = this.clampPlate(d.x, d.y, PLAT_PLATE.rx - 16, PLAT_PLATE.ry - 11); p.heap[i] = q; AUD.pop(); for (let k = 0; k < 3; k++) p.fx.push({ k: 'c', x: PT.mid + q.x + (k - 1) * 5, y: PT.y + PLAT_PLATE.cy + q.y, t: -k * 0.05, dur: 0.4, vy: 8 }); }
+      else p.heap[i] = null;
+      p.spread = this.spreadOk(p);
+    }
+    p.down = null; return true;
+  },
+  washMove(p, x, y) {
+    const d = p.down, dist = Math.hypot(x - d.lx, y - d.ly); d.lx = x; d.ly = y;
+    for (let i = 0; i < 3; i++) {
+      const cx = PT.mid + (i - 1) * 54; if (x < cx - 25 || x > cx + 25 || y < 94 || y > 166 || p.wash[i] >= 1) continue;
+      const before = p.wash[i]; p.wash[i] = Math.min(1, p.wash[i] + dist / 80);
+      if (dist > 1.5 && Math.random() < 0.6) p.fx.push({ k: 'b', x: x + (Math.random() - 0.5) * 10, y: y, t: 0, dur: 0.7 + Math.random() * 0.4, vy: -16 - Math.random() * 10 });
+      if (Math.floor(p.wash[i] * 6) !== Math.floor(before * 6)) AUD.swish(cx);
+      if (p.wash[i] >= 1) { AUD.chime(); for (let k = 0; k < 5; k++) p.fx.push({ k: 's', x: cx + (Math.random() - 0.5) * 24, y: 124 + (Math.random() - 0.5) * 24, t: -k * 0.06, dur: 0.6, vy: -8 }); }
+    }
+    if (!p.washDone && p.wash.every(w => w >= 1)) p.washDone = p.t;
+  },
+  guideY(x) { return PT_GUIDE.y + Math.sin((x - PT_GUIDE.x0) * PT_GUIDE.freq) * PT_GUIDE.amp; },
+  cutX(b) { return PT_CUT_X0 + 2 * (b + 1) * PT_CUT_S; }, // le trait qui sépare la tranche b de la suivante
+  cutMove(p, x, y) {
+    const d = p.down, lx = d.lx, ly = d.ly; d.lx = x; d.ly = y; if (p.cutDone || lx === x) return;
+    for (let b = 0; b < 6; b++) {
+      if (p.cut[b]) continue; const bx = this.cutX(b); if ((lx - bx) * (x - bx) > 0) continue;
+      const t = (bx - lx) / (x - lx), cy = ly + (y - ly) * t;
+      if (cy < PT_CUT_Y0 - 14 || cy > PT_CUT_Y0 + 13 * PT_CUT_S + 14) continue;
+      p.cut[b] = p.t || 0.001; const good = Math.abs(cy - this.guideY(bx)) <= 9; if (good) p.goodN++;
+      AUD.crunch(bx); for (let k = 0; k < 2; k++) p.fx.push({ k: 'c', x: bx + (Math.random() - 0.5) * 6, y: cy, t: 0, dur: 0.35, vy: 12 });
+    }
+    if (p.cut.every(c => c)) p.cutDone = p.t || 0.001;
+  },
+  garnishAt(p, x, y) { if (!this.inPlate(x, y, 4)) return; const q = this.clampPlate(x, y, PLAT_PLATE.rx - 10, PLAT_PLATE.ry - 6); if (!p.g) AUD.pop(); p.g = q; },
+
+  // ----- le dessin -----
+  draw(ctx) {
+    const p = UI.plat; if (!p) return;
+    UI.reg('pt-bg', 0, 0, G.W, G.H, 'bg'); dimLayer(ctx); UI.reg('pt-panel', PT.x, PT.y, PT.w, PT.h); panel(ctx, PT.x, PT.y, PT.w, PT.h);
+    ctext(ctx, 'Atelier du plat', PT.mid, PT.y + 8, 13); R(ctx, PT.x + 24, PT.y + 19, PT.w - 48, 1, 17);
+    const n = PT_STEPS.indexOf(p.step);
+    const label = p.step === 'book' ? 'Recettes : ' + this.known() + ' sur ' + PLAT_RECIPES.length : (n < 5 ? (n + 1) + '/5 · ' : '') + PT_STEP_NAME[p.step];
+    ctext(ctx, label, PT.mid, PT.y + 24, 19);
+    switch (p.step) {
+      case 'pick': this.drawPick(ctx, p); break;
+      case 'wash': this.drawWash(ctx, p); break;
+      case 'cut': this.drawCut(ctx, p); break;
+      case 'dress': this.drawDress(ctx, p); break;
+      case 'garnish': this.drawGarnish(ctx, p); break;
+      case 'done': this.drawDone(ctx, p); break;
+      case 'book': this.drawBook(ctx, p); break;
+    }
+    this.drawFx(ctx, p);
+  },
+  dbtn(ctx, id, x, y, w, h, label, on, data) { // un bouton qui s'éteint tant qu'on ne peut pas s'en servir
+    if (on) { UI.btn(ctx, id, x, y, w, h, label, data); return; }
+    button(ctx, x, y, w, h, false, false); ctext(ctx, label, x + (w >> 1), y + 3 + ((h - 16) >> 1), 3);
+  },
+  text(ctx, str, y, ci, w) { const L = FONT.wrap(str, w || 150); L.forEach((l, i) => ctext(ctx, l, PT.mid, y + i * 11, ci == null ? 14 : ci)); return y + L.length * 11; }, // renvoie la ligne suivante : les textes s'empilent sans jamais se chevaucher
+  drawFx(ctx, p) {
+    p.fx.forEach(f => {
+      if (f.t < 0) return; const k = f.t / f.dur, y = Math.round(f.y + f.vy * f.t), x = Math.round(f.x);
+      if (f.k === 'b') { R(ctx, x, y, 3, 3, 26); R(ctx, x + 1, y, 1, 1, 7); P(ctx, x, y + 1, 25); P(ctx, x + 2, y + 1, 25); }
+      else if (f.k === 's') { const c = k < 0.5 ? 7 : 27; P(ctx, x, y, c); P(ctx, x - 1, y, c); P(ctx, x + 1, y, c); P(ctx, x, y - 1, c); P(ctx, x, y + 1, c); }
+      else { R(ctx, x, y, 2, 2, k < 0.6 ? 11 : 10); }
+    });
+  },
+  drawPick(ctx, p) {
+    const sp = CSP(), favs = new Set(GAME.state.pigs.filter(q => q.kfav).map(q => q.fav)), x0 = PT.x + 5, w = 77;
+    VEG.forEach((v, i) => {
+      const x = x0 + (i % 2) * 79, y = PT.y + 38 + ((i / 2) | 0) * 22, on = p.sel.indexOf(v) >= 0, pr = UI.isPressed('pt-veg', v);
+      R(ctx, x, y, w, 20, on ? 28 : 17); R(ctx, x + 1, y + 1, w - 2, 18, on ? 24 : 29);
+      if (pr) R(ctx, x + 1, y + 1, w - 2, 18, 17);
+      ctx.drawImage(sp.veg[v], x + 3, y + 4 + (pr ? 1 : 0)); FONT.draw(ctx, fitText(ptCap(v), 58), x + 18, y + 8 + (pr ? 1 : 0), 13, 1);
+      if (favs.has(v)) S(ctx, FXS.heart, x + w - 9, y + 2, { '#': 28 });
+      UI.reg('pt-veg', x, y, w, 20, v);
+    });
+    const y1 = PT.y + 38 + 7 * 22 + 4; // la ligne des trois choisis
+    for (let i = 0; i < 3; i++) {
+      const x = PT.x + 8 + i * 53, v = p.sel[i]; R(ctx, x, y1, 50, 22, 17); R(ctx, x + 1, y1 + 1, 48, 20, v ? 7 : 29);
+      if (v) ctx.drawImage(sp.veg[v], x + 18, y1 + 4); else ctext(ctx, '?', x + 25, y1 + 8, 3);
+    }
+    ctext(ctx, p.sel.length === 3 ? 'Prêt pour le lavage !' : (3 - p.sel.length) + ' à choisir. Touchez un légume.', PT.mid, y1 + 28, p.sel.length === 3 ? 9 : 14);
+    if (favs.size) { S(ctx, FXS.heart, PT.x + 14, y1 + 41, { '#': 28 }); FONT.draw(ctx, 'un cochon l’adore', PT.x + 24, y1 + 40, 3, 1); }
+    UI.btn(ctx, 'pt-book', PT.mid - 52, y1 + 52, 104, 18, 'Recettes ' + this.known() + '/' + PLAT_RECIPES.length, 'b');
+    UI.btn(ctx, 'pt-close', PT.x + 8, PT.by, 44, 18, 'Fermer', 'c'); UI.btn(ctx, 'pt-rand', PT.x + 56, PT.by, 54, 18, 'Surprise', 'r');
+    this.dbtn(ctx, 'pt-go', PT.x + 114, PT.by, 46, 18, 'Laver', p.sel.length === 3, 'g');
+  },
+  drawWash(ctx, p) {
+    this.text(ctx, 'Frottez chaque légume.', PT.y + 36, 14);
+    R(ctx, 10, 82, 156, 104, 13); R(ctx, 11, 83, 154, 102, 25); R(ctx, 11, 83, 154, 3, 26); R(ctx, 11, 183, 154, 2, 25);
+    for (let i = 0; i < 7; i++) R(ctx, 16 + ((i * 23 + p.t * 6) % 140 | 0), 92 + (i * 13) % 80, 10, 1, 26);
+    const sp = CSP();
+    for (let i = 0; i < 3; i++) {
+      const cx = PT.mid + (i - 1) * 54, v = p.sel[i], w = p.wash[i], cy = 128;
+      ctx.drawImage(sp.veg[v], cx - 13, cy - 13, 26, 26);
+      for (let k = 0, n = Math.ceil((1 - w) * 12); k < n; k++) { const dx = (k * 37 + i * 11) % 24 - 12, dy = (k * 53 + i * 7) % 24 - 12; R(ctx, cx + dx, cy + dy, 2, 2, k % 2 ? 14 : 15); }
+      R(ctx, cx - 18, 156, 36, 4, 13); R(ctx, cx - 17, 157, 34, 2, 26); if (w > 0) R(ctx, cx - 17, 157, Math.round(34 * w), 2, w >= 1 ? 11 : 7);
+      ctext(ctx, w >= 1 ? 'Propre !' : fitText(ptCap(v), 50), cx, 166, w >= 1 ? 9 : 13);
+    }
+    UI.btn(ctx, 'pt-close', PT.x + 8, PT.by, 44, 18, 'Fermer', 'c'); UI.btn(ctx, 'pt-skip', PT.x + 104, PT.by, 56, 18, 'Passer', 's');
+  },
+  drawCut(ctx, p) {
+    const v = p.sel[p.ci], sp = CSP(), S5 = PT_CUT_S;
+    this.text(ctx, 'Suivez le trait, de gauche à droite.', PT.y + 36, 14);
+    ctext(ctx, 'Légume ' + (p.ci + 1) + ' sur 3 : ' + v, PT.mid, 64, 3);
+    R(ctx, 10, 80, 156, 118, 13); R(ctx, 11, 81, 154, 116, 16); for (let i = 0; i < 7; i++) R(ctx, 11, 94 + i * 16, 154, 1, 15);
+    // les tranches, qui s'écartent à chaque coup de couteau
+    let off = 0; const total = p.cut.filter(c => c).length;
+    for (let s = 0; s < 7; s++) {
+      if (s > 0 && p.cut[s - 1]) off += 3 * Math.min(1, (p.t - p.cut[s - 1]) / 0.25);
+      const c0 = s * 2, cw = s === 6 ? 1 : 2; ctx.drawImage(sp.veg[v], c0, 0, cw, 13, Math.round(PT_CUT_X0 + c0 * S5 + off - total * 1.5), PT_CUT_Y0, cw * S5, 13 * S5);
+    }
+    // le trait à suivre : pointillés qui ondulent
+    for (let x = PT_GUIDE.x0; x <= PT_GUIDE.x1; x += 3) { if (((x - PT_GUIDE.x0) / 3) % 2) continue; P(ctx, x, Math.round(this.guideY(x)) + 1, 13); P(ctx, x, Math.round(this.guideY(x)), 7); }
+    for (let b = 0; b < 6; b++) if (!p.cut[b]) P(ctx, this.cutX(b), Math.round(this.guideY(this.cutX(b))) - 1, 28); // les endroits où couper
+    for (let i = 0; i < 3; i++) { const x = PT.mid + (i - 1) * 12; R(ctx, x - 3, 206, 7, 7, 13); R(ctx, x - 2, 207, 5, 5, i < p.ci || (i === p.ci && p.cutDone) ? 11 : 29); }
+    if (p.down && Care.ptr) this.knife(ctx, Math.round(Care.ptr.x), Math.round(Care.ptr.y));
+    UI.btn(ctx, 'pt-close', PT.x + 8, PT.by, 44, 18, 'Fermer', 'c'); UI.btn(ctx, 'pt-skip', PT.x + 104, PT.by, 56, 18, 'Passer', 's');
+  },
+  knife(ctx, x, y) { R(ctx, x - 1, y - 15, 3, 5, 14); R(ctx, x - 2, y - 10, 5, 1, 13); R(ctx, x - 1, y - 9, 3, 9, 5); R(ctx, x - 1, y - 9, 1, 9, 7); P(ctx, x, y, 3); },
+  drawPlate(ctx, heaps, g, lift) { // l'assiette, ses tas et son décor ; lift : décalage vertical des tas (pour les tas qu'on porte)
+    const cx = PT.mid, cy = PT.y + PLAT_PLATE.cy; this.plate(ctx, cx, cy, PLAT_PLATE.rx, PLAT_PLATE.ry);
+    heaps.forEach(h => { if (h.pos) this.heap(ctx, h.v, cx + h.pos.x, cy + h.pos.y); });
+    if (g && g.k && g.p) this.garnish(ctx, g.k, cx + g.p.x, cy + g.p.y);
+  },
+  drawDress(ctx, p) {
+    this.text(ctx, 'Glissez chaque tas sur l’assiette. Écartez-les : c’est plus joli.', PT.y + 36, 14);
+    this.drawPlate(ctx, p.sel.map((v, i) => ({ v: v, pos: p.heap[i] })), null);
+    R(ctx, 10, 172, 156, 50, 17); R(ctx, 11, 173, 154, 48, 29);
+    for (let i = 0; i < 3; i++) {
+      const x = this.pileX(i), y = this.pileY();
+      if (!p.heap[i] && !(p.drag && p.drag.i === i)) this.heap(ctx, p.sel[i], x, y);
+      ctext(ctx, fitText(ptCap(p.sel[i]), 50), x, y + 17, p.heap[i] ? 3 : 13);
+    }
+    if (p.drag) { this.heap(ctx, p.sel[p.drag.i], Math.round(p.drag.x), Math.round(p.drag.y)); }
+    ctext(ctx, this.placed(p) ? (p.spread ? 'Joli, bien réparti !' : 'Un peu serré : essayez de les écarter.') : (3 - p.heap.filter(h => h).length) + ' tas à poser sur l’assiette.', PT.mid, 232, this.placed(p) && p.spread ? 9 : 14);
+    UI.btn(ctx, 'pt-close', PT.x + 8, PT.by, 44, 18, 'Fermer', 'c'); UI.btn(ctx, 'pt-skip', PT.x + 56, PT.by, 48, 18, 'Passer', 's');
+    this.dbtn(ctx, 'pt-garn', PT.x + 108, PT.by, 52, 18, 'Garnir', this.placed(p), 'g');
+  },
+  drawGarnish(ctx, p) {
+    this.text(ctx, 'Un brin de décoration ? Choisissez, puis touchez l’assiette.', PT.y + 36, 14);
+    this.drawPlate(ctx, p.sel.map((v, i) => ({ v: v, pos: p.heap[i] })), { k: p.gk, p: p.g });
+    PLAT_GARN.forEach((k, i) => {
+      const x = 10 + i * 53, y = 172, on = p.gk === k, pr = UI.isPressed('pt-gk', k);
+      if (on) { R(ctx, x - 1, y - 1, 52, 1, 28); R(ctx, x - 1, y + 31, 52, 1, 28); R(ctx, x - 1, y - 1, 1, 33, 28); R(ctx, x + 50, y - 1, 1, 33, 28); }
+      button(ctx, x, y, 50, 30, pr, false); this.garnish(ctx, k, x + 25, y + 10); ctext(ctx, PLAT_GARN_NAME[k], x + 25, y + 18 + (pr ? 1 : 0), 13); UI.reg('pt-gk', x, y, 50, 30, k);
+    });
+    this.text(ctx, p.g ? 'Parfait ! Touchez ailleurs pour le déplacer.' : 'Facultatif : le plat est déjà très bien.', 212, p.g ? 9 : 14);
+    UI.btn(ctx, 'pt-close', PT.x + 8, PT.by, 44, 18, 'Fermer', 'c'); UI.btn(ctx, 'pt-serve', PT.x + 100, PT.by, 60, 18, 'Servir', 'v');
+  },
+  drawDone(ctx, p) {
+    const res = p.res, c = this.cur() || null, ing = res ? p.sel : [], mid = PT.mid;
+    const arr = res ? res.arr : [], hs = ing.map((v, i) => ({ v: v, pos: { x: arr[i][0], y: arr[i][1] } }));
+    // l'assiette montée un peu plus haut que pendant le dressage
+    ctx.save(); ctx.translate(0, -16); this.drawPlate(ctx, hs, c && c.gk ? { k: c.gk, p: { x: c.gx, y: c.gy } } : null); ctx.restore();
+    let y = PT.y + 142; ctext(ctx, res.r.name, mid, y, 19); y += 13;
+    ctext(ctx, PLAT_LV[res.lv], mid, y, 13); y += 12; for (let i = 0; i < 3; i++) S(ctx, FXS.heart, mid - 14 + i * 10, y, { '#': i < res.lv ? 28 : 3 }); y += 12;
+    y = this.text(ctx, ptCap(ing.join(', ').replace(/, ([^,]*)$/, ' et $1')) + '.', y, 14, 148) + 4;
+    if (res.first) { ctext(ctx, 'Nouvelle recette !', mid, y, 19); y += 11; }
+    y = this.text(ctx, res.r.line, y, 3, 148) + 4;
+    this.text(ctx, 'Le plat est sur la gamelle : les cochons viennent y goûter.', y, 13, 148);
+    UI.btn(ctx, 'pt-book', PT.x + 12, PT.by, 70, 18, 'Recettes', 'b'); UI.btn(ctx, 'pt-close', PT.x + 90, PT.by, 70, 18, 'À table !', 'c');
+  },
+  drawBook(ctx, p) {
+    const b = this.S().book, mid = PT.mid, pages = 3;
+    if (p.pg < 2) {
+      PLAT_RECIPES.slice(p.pg * 5, p.pg * 5 + 5).forEach((r, i) => {
+        const y = PT.y + 36 + i * 43, n = b[r.id] | 0;
+        R(ctx, PT.x + 8, y, PT.w - 16, 40, 17); R(ctx, PT.x + 9, y + 1, PT.w - 18, 38, 29);
+        if (n) {
+          FONT.draw(ctx, r.name, PT.x + 13, y + 4, 19, 1); const t = '×' + n; FONT.draw(ctx, t, PT.x + PT.w - 13 - FONT.width(t), y + 4, 14, 1);
+          FONT.wrap(r.line, 140).slice(0, 2).forEach((l, j) => FONT.draw(ctx, l, PT.x + 13, y + 16 + j * 11, 13, 1));
+        } else {
+          FONT.draw(ctx, '? ? ?', PT.x + 13, y + 4, 3, 1);
+          FONT.wrap('Indice : ' + r.hint, 140).slice(0, 2).forEach((l, j) => FONT.draw(ctx, l, PT.x + 13, y + 16 + j * 11, 3, 1));
+        }
+      });
+    } else {
+      ctext(ctx, PLAT_REAL[0], mid, PT.y + 40, 19); let y = PT.y + 58;
+      for (let i = 1; i < PLAT_REAL.length; i++) { FONT.wrap(PLAT_REAL[i], 148).forEach(l => { ctext(ctx, l, mid, y, i === 1 ? 13 : 14); y += 11; }); y += 6; }
+    }
+    const y = PT.y + 256; UI.btn(ctx, 'pt-prev', PT.x + 8, y, 36, 18, '', 'p'); icon(ctx, 'left', PT.x + 8 + 15, y + 5, 13);
+    UI.btn(ctx, 'pt-nextpg', PT.x + PT.w - 8 - 36, y, 36, 18, '', 'n'); icon(ctx, 'right', PT.x + PT.w - 8 - 36 + 15, y + 5, 13); ctext(ctx, (p.pg + 1) + ' / ' + pages, mid, y + 5, 14);
+    UI.btn(ctx, 'pt-back', mid - 30, PT.by, 60, 18, 'Retour', 'r');
+  }
+});
 
 /* ---- 13_rare.js ---- */
 /* ==== 13 · les raretés : pelages de saison, pelage d'étoiles, soirées rares, pages rares du carnet ====
@@ -6308,7 +7068,7 @@ const Rare = {
       }
       const s = this.rareSprite(k, false); ctx.drawImage(s.c, 0, 0, s.w, s.h, px + 14, dy + 8, s.w * 2, s.h * 2);
       FONT.draw(ctx, fitText(def.name, 90), px + 62, dy + 5, 19, 1); FONT.draw(ctx, fitText(rec.n, 90), px + 62, dy + 16, 13, 1); FONT.draw(ctx, 'Rencontré jour ' + rec.d, px + 62, dy + 27, 14, 1);
-      FONT.wrap(def.desc, 146).slice(0, 2).forEach((l, i) => FONT.draw(ctx, l, px + 14, dy + 44 + i * 10, 14, 1));
+      FONT.wrap(def.desc, pw - 26).slice(0, 2).forEach((l, i) => FONT.draw(ctx, l, px + 13, dy + 44 + i * 10, 14, 1));
     } else {
       const rec = (st.evs || {})[k], def = MOMENTS[k];
       if (!rec) { line('Un soir rare', dy + 6, 3); FONT.wrap('Certains soirs ' + elideDe(SEA_NAME[k]) + ', il se passe quelque chose de beau.', pw - 34).forEach((l, i) => line(l, dy + 19 + i * 10, 14)); return; }
@@ -6458,6 +7218,7 @@ const Season = {
   open() { UI.close(); UI.season = true; AUD.pop(); UI.hintOnce('saison'); },
   act(h) {
     const st = GAME.state, c = UI.contest;
+    if (!c && h.id !== 'se-close' && h.id !== 'se-bg' && h.id !== 'se-acc') return; // une touche arrivée après la fermeture du concours : rien à faire
     switch (h.id) {
       case 'se-close': UI.season = false; AUD.back(); break;
       case 'se-bg': if (!c) { UI.season = false; AUD.back(); } break;
@@ -6529,7 +7290,7 @@ const Season = {
     y += 40;
     l.forEach(t => { ctext(ctx, t, px + (pw >> 1), y, 14); y += 11; }); y += 6;
     CONTEST.forEach(ct => { ctext(ctx, ct.name, px + (pw >> 1), y, 13); y += 11; }); y += 8;
-    UI.btn(ctx, 'se-go', px + (pw >> 1) - 48, y, 96, 20, 'Inscrire mes cochons', 'ct');
+    UI.btn(ctx, 'se-go', px + (pw >> 1) - 60, y, 120, 20, 'Inscrire mes cochons', 'ct');
   },
   drawPick(ctx, c, info, px, pw) {
     const st = GAME.state, cat = CONTEST[c.ci], py = 8, ph = BAR_Y - 14;
@@ -6549,7 +7310,7 @@ const Season = {
       UI.reg('se-row', px + 6, ry, pw - 12, rh - 2, p.id);
     });
     y += per * rh + 1;
-    if (pages > 1) { UI.btn(ctx, 'se-prev', px + 6, y, 68, 16, 'Précédents', 'ct'); UI.btn(ctx, 'se-next', px + pw - 74, y, 68, 16, 'Suivants', 'ct'); ctext(ctx, (c.page + 1) + '/' + pages, px + (pw >> 1), y + 4, 14); }
+    if (pages > 1) { UI.btn(ctx, 'se-prev', px + 6, y, 68, 18, 'Précédents', 'ct'); UI.btn(ctx, 'se-next', px + pw - 74, y, 68, 18, 'Suivants', 'ct'); ctext(ctx, (c.page + 1) + '/' + pages, px + (pw >> 1), y + 5, 14); }
     UI.btn(ctx, 'se-skip', px + 8, py + ph - 26, 54, 18, 'Passer', 'ct'); UI.btn(ctx, 'se-ok', px + 68, py + ph - 26, pw - 76, 18, (function () { const nm = c.sel ? (st.pigs.find(p => p.id === c.sel) || { name: '' }).name : '', lb = 'Inscrire ' + nm; return nm && FONT.width(lb) <= pw - 76 - 10 ? lb : 'Inscrire'; })(), 'ct');
   },
   drawResult(ctx, c, st, px, pw) {
@@ -6614,6 +7375,614 @@ const Season = {
   }
 };
 
+/* ---- 13_ties.js ---- */
+/* ==== 13 · liens : qui s'entend avec qui, les familles du refuge, le dictionnaire des voix ====
+   Les cochons retiennent ce qu'ils vivent ensemble : sieste côte à côte, repas voisins, saluts et jeux, nuit passée tout près.
+   Rien n'est tiré au sort : ce qu'on lit à l'écran est ce qui s'est passé. Aucun lien négatif : le plus bas est « chacun son coin ».
+   Données : st.ties = { 'idA|idB': [points, sieste, gamelle, jeux] } (au plus 80 couples), st.voix = { voix: nombre de fois entendue }. */
+
+const TIE_AT = [0, 22, 60, 150, 340];   // points pour atteindre chaque niveau (1 point ≈ 1 seconde passée ensemble, pondérée)
+const TIE_NAME = ['Chacun son coin', 'Se découvrent', 'Voisins', 'Copains', 'Inséparables'];
+const TIE_SAY = [
+  null,
+  { z: 'se découvrent', g: 'se découvrent', j: 'se découvrent', p: 'se découvrent' },
+  { z: 'voisins de sieste', g: 'voisins de gamelle', j: 'voisins de jeux', p: 'voisins' },
+  { z: 'copains de sieste', g: 'copains de gamelle', j: 'copains de jeux', p: 'copains' },
+  { z: 'inséparables', g: 'inséparables', j: 'inséparables', p: 'inséparables' }
+];
+// affinités de caractère : un câlin rassure un timide, un curieux s'amuse avec un sportif ; deux bavards se coupent la parole
+const TIE_CHAR = { 'calin|timide': 1.3, 'calin|calin': 1.15, 'bavard|calin': 1.1, 'curieux|sportif': 1.25, 'bavard|curieux': 1.1, 'bavard|timide': 0.8, 'bavard|bavard': 0.85, 'gourmand|gourmand': 0.9, 'calin|gourmand': 1.1, 'sportif|sportif': 0.95, 'sportif|timide': 0.8, 'timide|timide': 1.1 };
+const TIE_SLEEP = { sleep: 1, turn3: 1, count: 1, fake: 1 };
+const TIE_EAT = { eat: 1, drink: 1, savour: 1, push: 1, startle: 1 };
+const TIE_PLAY = { greet: 1, popcorn: 1 };
+const TIE_CALM = { idle: 1, look: 1, sniff: 1 };
+const TIE_KIN = { parent: 'son parent', petit: 'son petit', portee: 'même portée', fratrie: 'de sa fratrie', famille: 'de la famille' };
+
+// Le dictionnaire des voix : on les comprend à force de les entendre (3 fois)
+const VOICE = {
+  wheek:  { name: 'Wheek',        says: 'Le grand cri : j’ai entendu le sac de légumes ! Il sert aussi à dire bonjour.' },
+  ronron: { name: 'Ronron',       says: 'Un petit moteur qui vibre : tout va bien, ne bougez plus.' },
+  chut:   { name: 'Chut-chut',    says: 'Un gazouillis très doux : « Je suis là, et vous aussi ». Il se dit surtout entre amis.' },
+  couin:  { name: 'Couinement',   says: 'Un petit cri aigu : la joie, ou une surprise. Il vient souvent avant un popcorn.' },
+  grince: { name: 'Grincement',   says: 'Un frottement de dents : « Pas maintenant, s’il vous plaît ». C’est la bouderie.' }
+};
+const VOICE_KEYS = Object.keys(VOICE), VOICE_NEED = 3;
+function tinyPig(ctx, pig, cx, gy, pose, f) { // un cochon à moitié taille (tailles entières : aucune couleur hors palette)
+  const s = pigSprite(pig, pose || 'stand', f || 0), dw = Math.max(1, Math.round(s.w / 2)), dh = Math.max(1, Math.round(s.h / 2));
+  ctx.drawImage(s.c, Math.round(cx - s.ax / 2), Math.round(gy - s.gy / 2), dw, dh);
+}
+
+const Ties = {
+  acc: 0, dirtyT: 0, riseT: -99, cc: {}, rev: 0,
+  store() { const st = GAME.state; return st ? (st.ties || (st.ties = {})) : {}; },
+  key(a, b) { return a < b ? a + '|' + b : b + '|' + a; },
+  row(a, b, make) { const t = this.store(), k = this.key(a, b); if (!t[k] && make) t[k] = [0, 0, 0, 0]; return t[k] || null; },
+  lv(r) { if (!r) return 0; let l = 0; for (let i = 1; i < TIE_AT.length; i++) if (r[0] >= TIE_AT[i]) l = i; return l; },
+  level(a, b) { return this.lv(this.row(a.id, b.id, false)); },
+  kind(r) { const z = r[1], g = r[2] * 1.15, j = r[3] * 1.4, m = Math.max(z, g, j); return m < 4 ? 'p' : m === z ? 'z' : m === g ? 'g' : 'j'; },
+  say(r) { const l = this.lv(r); return l ? TIE_SAY[l][this.kind(r)] : ''; },
+  kin(a, b) { // ce que b est pour a : son parent, son petit, de la même portée, de sa fratrie, de la famille
+    const pa = a.par ? a.par.map(r => r.id).filter(Boolean) : [], pb = b.par ? b.par.map(r => r.id).filter(Boolean) : [];
+    if (pa.indexOf(b.id) >= 0) return 'parent';
+    if (pb.indexOf(a.id) >= 0) return 'petit';
+    const same = pa.filter(i => pb.indexOf(i) >= 0).length;
+    if (same >= 2 || (same === 1 && pa.length === 1 && pb.length === 1)) return a.born === b.born ? 'portee' : 'fratrie';
+    return same ? 'famille' : '';
+  },
+  compat(a, b) { // chaque paire a son charme : le tempérament, un petit écart propre à la paire, et la famille
+    const k = this.key(a.id, b.id); if (this.cc[k]) return this.cc[k];
+    const ca = phenotype(a).caractere, cb = phenotype(b).caractere, ck = ca < cb ? ca + '|' + cb : cb + '|' + ca;
+    return (this.cc[k] = (0.6 + (hash32(k) % 81) / 100) * (TIE_CHAR[ck] || 1) * (this.kin(a, b) ? 1.3 : 1));
+  },
+  add(A, B, ki, v) { // ki : 1 sieste, 2 gamelle, 3 jeux, 0 simple voisinage ; v : secondes
+    const r = this.row(A.id, B.id, true), before = this.lv(r);
+    if (ki) r[ki] = Math.round((r[ki] + v) * 10) / 10;
+    r[0] = Math.round((r[0] + v * [1, 1, 0.9, 1.6][ki] * this.compat(A, B)) * 10) / 10;
+    const after = this.lv(r); this.dirtyT += v;
+    if (after > before && after >= 3) this.rise(A, B, r, after);
+  },
+  rise(A, B, r, l) { // une amitié naît : un mot doux, pas plus d'un toutes les quelques secondes
+    if (!GAME.playing || UI.screen !== 'play' || G.time - this.riseT < 8) return; this.riseT = G.time;
+    UI.toast('Une amitié', A.name + ' et ' + B.name + ' sont ' + TIE_SAY[l][this.kind(r)] + '.', 'info'); UI.hintOnce('liens');
+  },
+  update(dt, env) {
+    if (!GAME.playing || !GAME.state) return;
+    this.acc += dt; if (this.acc < 0.5) return;
+    const v = Math.min(this.acc, 1.5); this.acc = 0;
+    const E = env.ents, n = E.length;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const a = E[i], b = E[j]; if (a.st === 'care' || b.st === 'care') continue;
+      const dx = a.x - b.x, dy = a.y - b.y; if (dx > 52 || dx < -52 || dy > 52 || dy < -52) continue;
+      const d = Math.hypot(dx, dy), sa = a.st, sb = b.st;
+      if (d < 32 && TIE_SLEEP[sa] && TIE_SLEEP[sb]) this.add(a.pig, b.pig, 1, v);
+      else if (d < 46 && TIE_EAT[sa] && TIE_EAT[sb]) this.add(a.pig, b.pig, 2, v);
+      else if (d < 46 && TIE_PLAY[sa] && TIE_PLAY[sb]) this.add(a.pig, b.pig, 3, v);
+      else if (d < 26 && TIE_CALM[sa] && TIE_CALM[sb]) this.add(a.pig, b.pig, 0, v * 0.15);
+    }
+    if (this.dirtyT > 6) { this.dirtyT = 0; Save.dirty(); }
+  },
+  night() { // la nuit passée tout près compte comme une bonne sieste (le temps saute : on ne verrait rien sinon)
+    const E = GAME.env.ents, st = GAME.state;
+    for (const p of st.pigs) if (p.miss && st.day - p.miss.d > 12) delete p.miss; // au bout de deux semaines, le souvenir s'est adouci : la page ne le rappelle plus
+    for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
+      const a = E[i], b = E[j]; if (a.st === 'care' || b.st === 'care') continue;
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 40) this.add(a.pig, b.pig, 1, 9);
+    }
+  },
+  leave(st, pig) { // un cochon part : ceux qui l'aimaient bien le retiennent dans leur souvenir ; ses liens s'effacent
+    const t = st.ties || {};
+    Object.keys(t).forEach(k => {
+      const ab = k.split('|'); if (ab.indexOf(pig.id) < 0) return;
+      const other = st.pigs.find(p => p.id === (ab[0] === pig.id ? ab[1] : ab[0])), l = this.lv(t[k]);
+      if (other && l >= 2 && (!other.miss || other.miss.w <= l)) other.miss = { n: pig.name, d: st.day, w: l };
+      delete t[k];
+    });
+  },
+  missing(pig, day) { return !!(pig.miss && day - pig.miss.d <= 4); }, // pendant quatre jours, il cherche son ami des yeux
+  // ----- aides pour le moteur des cochons : tout pencher doucement vers les amis, jamais de force -----
+  friends(e, env, minLv) { const out = []; for (const o of env.ents) if (o !== e) { const l = this.level(e.pig, o.pig); if (l >= minLv) out.push({ o: o, lv: l }); } return out; },
+  pickCompany(e, cand) { // le bon voisin pour un salut : les amis comptent plus
+    const w = cand.map(o => 1 + this.level(e.pig, o.pig) * 1.8), tot = w.reduce((a, b) => a + b, 0); let r = e.rng() * tot;
+    for (let i = 0; i < cand.length; i++) { r -= w[i]; if (r <= 0) return cand[i]; }
+    return cand[cand.length - 1];
+  },
+  preferSpot(e, env, free) { // un coin libre tout près d'un ami qui s'y est installé
+    if (!free.length) return null;
+    const fr = this.friends(e, env, 2).filter(f => f.o.spot && f.o.st !== 'idle' && f.o.st !== 'walk'); if (!fr.length) return null;
+    const near = free.filter(s => fr.some(f => Math.hypot(f.o.x - s.x, f.o.y - s.y) < 46));
+    if (!near.length) return null;
+    const best = Math.max.apply(null, fr.map(f => f.lv));
+    return e.rng() < 0.3 + best * 0.14 ? pick(e.rng, near) : null; // 44 % à 86 % selon le lien
+  },
+  friendAsleep(e, env) { return this.friends(e, env, 2).find(f => f.o.st === 'sleep') || null; },
+  nearFriend(e, env) { // un point libre à côté d'un ami (pour flâner ensemble)
+    const fr = this.friends(e, env, 2).filter(f => f.o.st === 'idle' || f.o.st === 'look'); if (!fr.length) return null;
+    const f = pick(e.rng, fr), side = f.o.x < 88 ? 1 : -1, p = { x: clamp(f.o.x + side * (17 + e.rng() * 8), 28, 148), y: clamp(f.o.y + (e.rng() - 0.5) * 12, 82, 270) };
+    return navBlockedAt(GAME.world.nav, p.x, p.y) ? null : p;
+  },
+  // ----- ce qu'on montre : le cochon et ses liens -----
+  near(pig, n) {
+    const st = GAME.state, list = [];
+    for (const o of st.pigs) {
+      if (o === pig) continue; const r = this.row(pig.id, o.id, false), l = this.lv(r), k = this.kin(pig, o);
+      if (!l && !k) continue; list.push({ pig: o, lv: l, pts: r ? r[0] : 0, kin: k, say: r ? this.say(r) : '' });
+    }
+    list.sort((a, b) => (b.lv - a.lv) || ((b.kin ? 1 : 0) - (a.kin ? 1 : 0)) || (b.pts - a.pts));
+    return list.slice(0, n || 5);
+  },
+  line(it) { return [it.say || (it.kin ? '' : 'se découvrent'), it.kin ? TIE_KIN[it.kin] : ''].filter(Boolean).join(' · '); },
+  bestPair(st) {
+    let best = null; Object.keys(st.ties || {}).forEach(k => {
+      const r = st.ties[k], ab = k.split('|'), A = st.pigs.find(p => p.id === ab[0]), B = st.pigs.find(p => p.id === ab[1]);
+      if (A && B && this.lv(r) >= 2 && (!best || r[0] > best.r[0])) best = { A: A, B: B, r: r };
+    });
+    return best;
+  },
+  families(st) { // les portées du refuge : les parents (au refuge ou partis), puis leurs petits qui sont ici
+    const g = {}, all = st.pigs.concat(st.nursery ? st.nursery.pigs : []);
+    for (const p of st.pigs) {
+      if (!p.par) continue; const key = p.par.map(r => r.id || r.n).sort().join('+');
+      (g[key] = g[key] || { par: p.par, kids: [] }).kids.push(p);
+    }
+    return Object.keys(g).map(k => g[k]).map(f => ({
+      kids: f.kids.sort((a, b) => a.born - b.born),
+      par: f.par.map(r => { const live = all.find(x => x.id && x.id === r.id); return { n: r.n, live: live || null, pig: live || ghostPig(r.k, hash32(r.n)) }; })
+    })).sort((a, b) => (b.kids[0].born - a.kids[0].born) || (b.kids.length - a.kids.length));
+  },
+  // ----- les voix -----
+  hear(k) {
+    const st = GAME.state; if (!st || !VOICE[k] || !GAME.playing || !AUD.on) return;
+    const v = st.voix || (st.voix = {}), n = v[k] | 0; if (n >= 99) return;
+    v[k] = n + 1; if (v[k] === VOICE_NEED) { Save.dirty(); if (UI.screen === 'play') UI.toast('Une voix comprise', VOICE[k].name + ' : ' + VOICE[k].says.split(' ')[0] + '… (voir Liens du refuge)', 'info'); }
+  },
+  knows(k) { const st = GAME.state; return !!(st && st.voix && (st.voix[k] | 0) >= VOICE_NEED); },
+
+  // ======== écran « Liens du refuge » (menu) : amitiés, familles, voix ========
+  open(tab) { UI.close(); UI.web = { tab: tab || 0, sel: -1, pg: 0 }; AUD.pop(); UI.hintOnce('liens'); },
+  close() { UI.web = null; AUD.back(); },
+  back() { const w = UI.web; if (!w) return; if (w.sel >= 0) w.sel = -1; else UI.web = null; },
+  act(h) {
+    const id = h.id, w = UI.web, c = UI.card;
+    if (id === 'ti-close') { if (w) this.close(); return; }
+    if (id.slice(0, 5) === 'ti-tb') { if (w) { w.tab = +id.slice(5); w.sel = -1; w.pg = 0; AUD.pop(); } return; }
+    if (id === 'ti-prev' || id === 'ti-next') { if (w) { w.pg = Math.max(0, w.pg + (id === 'ti-next' ? 1 : -1)); AUD.pop(); } return; }
+    if (id.slice(0, 4) === 'ti-p' && /^ti-p\d+$/.test(id)) { // un cochon de la toile : une première fois pour le choisir, une seconde pour ouvrir ses liens
+      const i = +id.slice(4), pig = GAME.state.pigs[i]; if (!w || !pig) return;
+      if (w.sel === i) { UI.web = null; UI.card = { pig: pig, preview: false, page: 3, sel: 0 }; AUD.pop(); } else { w.sel = i; AUD.pop(); }
+      return;
+    }
+    if (id.slice(0, 4) === 'ti-n' && /^ti-n\d$/.test(id)) { // un voisin de la fiche « Liens »
+      if (!c) return; const i = +id.slice(4), list = this.near(c.pig, 5), it = list[i]; if (!it) return;
+      if (c.sel === i) { UI.card = { pig: it.pig, preview: false, page: 3, sel: 0 }; AUD.pop(); } else { c.sel = i; AUD.pop(); }
+      return;
+    }
+  },
+  lineStyle(ctx, x0, y0, x1, y1, lv, hot) { // trait selon le lien : pointillé, fin, épais, épais avec un cœur
+    const c = [0, 16, 15, 20, 28][lv];
+    if (lv === 1) { const n = Math.max(1, Math.round(Math.hypot(x1 - x0, y1 - y0) / 3)); for (let i = 0; i <= n; i += 2) P(ctx, x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, c); return; }
+    L(ctx, x0, y0, x1, y1, hot && lv < 3 ? 20 : c);
+    if (lv >= 3) { L(ctx, x0 + 1, y0, x1 + 1, y1, c); L(ctx, x0, y0 + 1, x1, y1 + 1, c); }
+    if (lv === 4) S(ctx, FXS.heart, Math.round((x0 + x1) / 2) - 3, Math.round((y0 + y1) / 2) - 3, { '#': 28 });
+  },
+  // la fiche d'un cochon, page « Liens » : lui au centre, ses cinq liens autour
+  drawLinks(ctx, c) {
+    const pig = c.pig, st = GAME.state, px = 8, pw = 160, h = 282, py = clamp(Math.round((BAR_Y + 6 - h) / 2), 4, 40), mid = px + (pw >> 1);
+    UI.reg('card', px, py, pw, h); panel(ctx, px, py, pw, h);
+    ctext(ctx, pig.name, mid, py + 8, 13); R(ctx, px + 22, py + 19, pw - 44, 1, 17); ctext(ctx, 'Liens', mid, py + 23, 19);
+    const list = this.near(pig, 5), cx = mid, cy = py + 104, rx = 52, ry = 44;
+    const pos = list.map((it, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / Math.max(5, list.length); return { x: Math.round(cx + Math.cos(a) * rx), y: Math.round(cy + Math.sin(a) * ry) }; });
+    if (c.sel == null || c.sel >= list.length) c.sel = 0;
+    list.forEach((it, i) => this.lineStyle(ctx, cx, cy, pos[i].x, pos[i].y, it.lv || (it.kin ? 1 : 0), i === c.sel));
+    list.forEach((it, i) => {
+      const p = pos[i], sel = i === c.sel;
+      if (sel) { R(ctx, p.x - 22, p.y - 11, 44, 1, 28); R(ctx, p.x - 22, p.y + 22, 44, 1, 28); R(ctx, p.x - 22, p.y - 11, 1, 34, 28); R(ctx, p.x + 21, p.y - 11, 1, 34, 28); }
+      tinyPig(ctx, it.pig, p.x, p.y + 8); ctext(ctx, fitText(it.pig.name, 44), p.x, p.y + 11, sel ? 19 : 13);
+      UI.reg('ti-n' + i, p.x - 22, p.y - 13, 44, 30, i);
+    });
+    miniPig(ctx, pig, cx, cy + 12, 1, 'stand', ((UI.t / 1.2) | 0) & 1);
+    let y = py + 164;
+    R(ctx, px + 14, y, pw - 28, 1, 17); y += 6;
+    if (list.length) {
+      const it = list[c.sel], ln = FONT.wrap(it.pig.name + ' : ' + this.line(it) + '.', 138);
+      ln.slice(0, 3).forEach(l => { ctext(ctx, l, mid, y, 13); y += 11; });
+      ctext(ctx, 'Retoucher pour l’ouvrir', mid, y + 1, 3); y += 13;
+    } else {
+      FONT.wrap('Pas encore de lien : il faut passer du temps ensemble. Siestes et repas comptent.', 138).forEach(l => { ctext(ctx, l, mid, y, 14); y += 11; }); y += 2;
+    }
+    if (pig.miss) { FONT.wrap(this.missing(pig, st.day) ? 'Cherche ' + pig.miss.n + ' des yeux (parti au jour ' + pig.miss.d + ').' : 'Se souvient de ' + pig.miss.n + ' (parti au jour ' + pig.miss.d + ').', 138).slice(0, 2).forEach(l => { ctext(ctx, l, mid, y, 19); y += 11; }); }
+    UI.btn(ctx, 'card-page', px + 6, py + h - 27, 48, 18, 'Portrait', 'cd'); UI.btn(ctx, 'card-fam', px + 56, py + h - 27, 48, 18, 'Famille', 'cd'); UI.btn(ctx, 'card-close', px + 106, py + h - 27, 48, 18, 'Fermer', 'cd');
+  },
+  pager(ctx, px, pw, y, pg, pages) {
+    if (pages < 2) return; const mid = px + (pw >> 1);
+    UI.btn(ctx, 'ti-prev', px + 8, y, 36, 18, '', 'tb'); icon(ctx, 'left', px + 8 + 15, y + 5, 13);
+    UI.btn(ctx, 'ti-next', px + pw - 8 - 36, y, 36, 18, '', 'tb'); icon(ctx, 'right', px + pw - 8 - 36 + 15, y + 5, 13);
+    ctext(ctx, (pg + 1) + ' / ' + pages, mid, y + 5, 14);
+  },
+  // l'écran du menu : trois onglets
+  draw(ctx) {
+    const w = UI.web, st = GAME.state; UI.reg('ti-close', 0, 0, G.W, G.H, 'bg'); dimLayer(ctx);
+    const px = 4, py = 4, pw = 168, ph = 308, mid = px + (pw >> 1); UI.reg('ti-panel', px, py, pw, ph); panel(ctx, px, py, pw, ph);
+    ctext(ctx, 'Liens du refuge', mid, py + 8, 13); R(ctx, px + 24, py + 19, pw - 48, 1, 17);
+    ['Amitiés', 'Familles', 'Voix'].forEach((t, i) => { const bx = px + 6 + i * 54; UI.btn(ctx, 'ti-tb' + i, bx, py + 24, 52, 18, t, 'tb'); if (i === w.tab) R(ctx, bx + 6, py + 42, 40, 2, 28); });
+    if (w.tab === 0) this.drawWeb(ctx, px, py + 48, pw, ph - 48 - 30, st);
+    else if (w.tab === 1) this.drawFam(ctx, px, py + 48, pw, ph - 48 - 30, st);
+    else this.drawVoice(ctx, px, py + 48, pw, ph - 48 - 30, st);
+    UI.btn(ctx, 'ti-close', mid - 30, py + ph - 26, 60, 18, 'Fermer', 'cd');
+  },
+  drawWeb(ctx, px, y0, pw, ph, st) {
+    const w = UI.web, n = st.pigs.length, mid = px + (pw >> 1), cy = y0 + 70;
+    const pos = st.pigs.map((p, i) => { // une couronne, ou deux au-delà de douze
+      const outer = n <= 12 || i < 12, k = outer ? (n <= 12 ? n : 12) : n - 12, j = outer ? i : i - 12, r = outer ? (n <= 12 ? 56 : 62) : 30;
+      const a = -Math.PI / 2 + j * 2 * Math.PI / Math.max(1, k) + (outer ? 0 : Math.PI / Math.max(1, k));
+      return { x: Math.round(mid + Math.cos(a) * r), y: Math.round(cy + Math.sin(a) * r * 0.9) };
+    });
+    // les liens d'abord (sous les cochons), le cochon choisi en vedette
+    Object.keys(st.ties || {}).forEach(k => {
+      const r = st.ties[k], l = this.lv(r); if (l < (n > 8 ? 3 : 2) && !(l >= 1 && w.sel >= 0)) return; // beaucoup de cochons : seulement les plus beaux liens, sinon la toile s'emmêle
+      const ab = k.split('|'), ia = st.pigs.findIndex(p => p.id === ab[0]), ib = st.pigs.findIndex(p => p.id === ab[1]); if (ia < 0 || ib < 0) return;
+      if (w.sel >= 0 && ia !== w.sel && ib !== w.sel) return; // un cochon choisi : on ne montre que ses liens
+      this.lineStyle(ctx, pos[ia].x, pos[ia].y, pos[ib].x, pos[ib].y, l, w.sel >= 0 && (ia === w.sel || ib === w.sel));
+    });
+    st.pigs.forEach((p, i) => {
+      const q = pos[i], sel = i === w.sel;
+      if (sel) { R(ctx, q.x - 10, q.y - 9, 20, 1, 28); R(ctx, q.x - 10, q.y + 9, 20, 1, 28); R(ctx, q.x - 10, q.y - 9, 1, 19, 28); R(ctx, q.x + 9, q.y - 9, 1, 19, 28); }
+      tinyPig(ctx, p, q.x, q.y + 6); UI.reg('ti-p' + i, q.x - 10, q.y - 10, 20, 20, i);
+    });
+    let y = y0 + 146;
+    R(ctx, px + 14, y - 4, pw - 28, 1, 17);
+    if (w.sel >= 0 && st.pigs[w.sel]) {
+      const pig = st.pigs[w.sel], list = this.near(pig, 5); ctext(ctx, pig.name, mid, y, 19); y += 12;
+      if (!list.length) { ctext(ctx, 'Pas encore de lien.', mid, y, 14); y += 10; } // sans cette ligne gagnée, « Retoucher… » s'écrivait par-dessus
+      list.slice(0, 4).forEach(it => {
+        const rel = fitText(it.say || (it.kin ? TIE_KIN[it.kin] : 'se découvrent'), 104);
+        FONT.draw(ctx, fitText(it.pig.name, 46), px + 8, y, 13, 1); FONT.draw(ctx, rel, px + pw - 8 - FONT.width(rel), y, it.lv >= 3 ? 19 : 14, 1); y += 10;
+      });
+      ctext(ctx, 'Retoucher pour sa fiche', mid, y + 3, 3);
+    } else {
+      const b = this.bestPair(st);
+      if (b) { ctext(ctx, 'Le meilleur duo', mid, y, 19); y += 11; ctext(ctx, fitText(b.A.name + ' et ' + b.B.name, 150), mid, y, 13); y += 11; ctext(ctx, this.say(b.r), mid, y, 14); y += 13; }
+      else { FONT.wrap('Pas encore d’amis proches : les siestes et les repas côte à côte font naître les liens.', 146).forEach(l => { ctext(ctx, l, mid, y, 14); y += 11; }); y += 2; }
+      ctext(ctx, 'Touchez un cochon', mid, y, 3);
+    }
+  },
+  drawFam(ctx, px, y0, pw, ph, st) {
+    const w = UI.web, fams = this.families(st), per = 3, pages = Math.max(1, Math.ceil(fams.length / per)), mid = px + (pw >> 1);
+    w.pg = clamp(w.pg, 0, pages - 1);
+    if (!fams.length) { let y = y0 + 20; FONT.wrap('Pas encore de portée au refuge. Quand des petits naissent, leur famille apparaît ici.', 140).forEach(l => { ctext(ctx, l, mid, y, 14); y += 11; }); return; }
+    fams.slice(w.pg * per, w.pg * per + per).forEach((f, bi) => {
+      const y = y0 + 2 + bi * 72, pcx = [mid - 38, mid + 38];
+      R(ctx, px + 8, y, pw - 16, 68, 17); R(ctx, px + 9, y + 1, pw - 18, 66, 29);
+      f.par.forEach((p, i) => { tinyPig(ctx, p.pig, pcx[i], y + 17); ctext(ctx, fitText(p.n, 70), pcx[i], y + 19, p.live ? 13 : 3); });
+      const ly = y + 29; L(ctx, pcx[0], ly, pcx[0], ly + 3, 16); L(ctx, pcx[1], ly, pcx[1], ly + 3, 16); L(ctx, pcx[0], ly + 3, pcx[1], ly + 3, 16); L(ctx, mid, ly + 3, mid, ly + 7, 16);
+      const k = Math.min(f.kids.length, 5), sp = Math.min(50, 148 / k);
+      f.kids.slice(0, 5).forEach((p, i) => { const kx = Math.round(mid + (i - (k - 1) / 2) * sp); L(ctx, kx, ly + 7, kx, ly + 10, 16); tinyPig(ctx, p, kx, y + 53); ctext(ctx, fitText(p.name, sp + 2), kx, y + 55, 13); });
+      if (k > 1) L(ctx, Math.round(mid - (k - 1) / 2 * sp), ly + 7, Math.round(mid + (k - 1) / 2 * sp), ly + 7, 16);
+    });
+    this.pager(ctx, px, pw, y0 + ph - 20, w.pg, pages);
+  },
+  drawVoice(ctx, px, y0, pw, ph, st) {
+    const w = UI.web, mid = px + (pw >> 1), per = 3, pages = Math.ceil(VOICE_KEYS.length / per); w.pg = clamp(w.pg, 0, pages - 1);
+    let y = y0 + 2; FONT.wrap('On comprend une voix en l’entendant ' + VOICE_NEED + ' fois.', 146).forEach(l => { ctext(ctx, l, mid, y, 14); y += 10; }); y += 5;
+    VOICE_KEYS.slice(w.pg * per, w.pg * per + per).forEach(k => {
+      const v = VOICE[k], n = Math.min(st.voix && st.voix[k] | 0, VOICE_NEED), known = n >= VOICE_NEED, ln = known ? FONT.wrap(v.says, 138) : [], bh = known ? 15 + ln.length * 11 : 18;
+      R(ctx, px + 8, y, pw - 16, bh, 17); R(ctx, px + 9, y + 1, pw - 18, bh - 2, 29);
+      FONT.draw(ctx, known ? v.name : '? à écouter', px + 12, y + 4, known ? 19 : 3, 1);
+      if (!known) for (let i = 0; i < VOICE_NEED; i++) S(ctx, FXS.heart, px + pw - 12 - (VOICE_NEED - i) * 9, y + 5, { '#': i < n ? 28 : 17 });
+      ln.forEach((l, i) => FONT.draw(ctx, l, px + 12, y + 15 + i * 11, 13, 1));
+      y += bh + 4;
+    });
+    this.pager(ctx, px, pw, y0 + ph - 20, w.pg, pages);
+  }
+};
+
+/* ---- 13_weather.js ---- */
+/* ==== 13 · la météo : un temps par jour (selon la saison), pluie ou neige le matin et la journée, soleil en journée ====
+   Rien n'est enregistré : le temps du jour se déduit du jour et de la graine du refuge (même temps pour tout appareil).
+   Rien ne punit : la pluie arrose le potager, le soleil ne fait que donner envie d'ombre. Un abri ou un parasol fait plaisir. */
+const WEATHER_TAB = {
+  printemps: [['soleil', 4], ['nuage', 3], ['pluie', 3]],
+  ete:       [['soleil', 7], ['nuage', 2], ['pluie', 1]],
+  automne:   [['soleil', 2], ['nuage', 4], ['pluie', 4]],
+  hiver:     [['soleil', 3], ['nuage', 4], ['neige', 3]]
+};
+const WEATHER_NAME = { soleil: 'grand soleil', nuage: 'ciel couvert', pluie: 'pluie', neige: 'neige' };
+
+const Weather = {
+  k: 0, t: 0, drops: null, rips: [], twk: null, last: '',
+
+  raw(seed, d) { // le temps brut d'un jour, sans règle de bon sens
+    const tab = WEATHER_TAB[Season.keyOf(d)], tot = tab.reduce((a, r) => a + r[1], 0); let n = hash32(String(seed) + ':meteo:' + d) % tot;
+    for (const r of tab) { if (n < r[1]) return r[0]; n -= r[1]; }
+    return 'soleil';
+  },
+  kind(st) { // le temps du jour : le premier jour est ensoleillé, et jamais trois jours mouillés de suite
+    const d = Math.max(1, st.day | 0), wet = k => k === 'pluie' || k === 'neige';
+    if (d === 1) return 'soleil';
+    const k = this.raw(st.seed, d);
+    if (wet(k) && d > 2 && wet(this.raw(st.seed, d - 1)) && wet(this.raw(st.seed, d - 2))) return 'nuage';
+    return k;
+  },
+  cur(st) { // le temps qu'on voit maintenant (le soir, le ciel se dégage : lucioles et lune)
+    st = st || GAME.state; if (!st) return 'nuage';
+    const ph = st.phase | 0; if (ph === 2) return 'clair';
+    return this.kind(st);
+  },
+  raining(st) { const c = this.cur(st); return c === 'pluie' || c === 'neige'; },
+  sunny(st) { st = st || GAME.state; return !!st && (st.phase | 0) === 1 && this.kind(st) === 'soleil'; },
+  wet(st) { const k = this.kind(st); return k === 'pluie' || k === 'neige'; }, // le sol est mouillé toute la journée : le potager est arrosé
+  need(st) { return this.raining(st) ? 'abri' : this.sunny(st) ? 'ombre' : ''; }, // ce que cherchent les cochons
+  grade(st) { const c = this.cur(st); return c === 'pluie' || c === 'neige' ? 3 : c === 'nuage' ? 1 : 0; }, // intensité du filtre gris-bleu (0 à 3)
+  name(st) { return WEATHER_NAME[this.kind(st)] || ''; },
+  icon(st) { const c = this.cur(st); return c === 'pluie' ? 'drop' : c === 'neige' ? 'flake' : c === 'nuage' ? 'cloud' : null; },
+
+  // les endroits où se mettre à l'abri : sous un abri ou un parasol, devant la porte de la cabane, sur le seuil du cabanon
+  shelters(W) {
+    const st = GAME.state; if (!st) return [];
+    const need = this.need(st); if (!need) return [];
+    let out = Deco.spots('shelter');
+    if (need === 'abri') out = out.filter(s => s.what === 'abri').concat(W.spots.door, Deco.spots('nap').filter(s => s.what === 'cabanon'));
+    else out = out.concat(W.spots.door, Deco.spots('nap').filter(s => s.what === 'cabanon'));
+    return out.filter(s => !navBlockedAt(W.nav, s.x, s.y));
+  },
+  covered(st) { return Deco.spots('shelter').some(s => s.what === 'abri') || (this.sunny(st) && Deco.spots('shelter').length > 0); }, // vrai s'il y a un vrai abri (pas seulement la porte)
+
+  // ---------- annonce : une fois par jour, discrète ----------
+  announce(quiet) {
+    const st = GAME.state; if (!st) return; const k = this.kind(st); this.last = k;
+    if (k === 'nuage') return;
+    const key = k === 'soleil' ? 'soleil' : k;
+    if (!quiet) UI.hintOnce(key);
+    try { Focus.say('Aujourd’hui : ' + WEATHER_NAME[k] + '.'); } catch (e) { /* rien */ }
+  },
+  tag(st) { const k = this.kind(st); return k === 'nuage' ? '' : WEATHER_NAME[k]; }, // pour la ligne du jour
+
+  // ---------- gouttes et flocons ----------
+  init() {
+    const r = mulberry32(777); this.drops = []; this.twk = [];
+    for (let i = 0; i < 96; i++) this.drops.push({ x: 6 + r() * 164, y: 12 + r() * 300, v: 0.8 + r() * 0.35, y1: 90 + r() * 186, ph: r() * 6.28 });
+    for (let i = 0; i < 7; i++) this.twk.push({ x: 32 + r() * 112, y: 100 + r() * 160, ph: r() * 6.28 });
+  },
+  update(dt) {
+    const st = GAME.state; if (!st) return; if (!this.drops) this.init(); this.t += dt;
+    const want = this.raining(st) ? 1 : 0; this.k += clamp(want - this.k, -dt / 1.2, dt / 1.6);
+    const snow = this.kind(st) === 'neige', n = Math.round(this.k * (Access.calm ? 36 : 90));
+    if (this.k <= 0.01) { this.rips.length = 0; return; }
+    for (let i = 0; i < n; i++) {
+      const d = this.drops[i];
+      if (snow) { d.y += dt * (13 + d.v * 9) * (Access.calm ? 0.7 : 1); d.x += Math.sin(this.t * 0.9 + d.ph) * dt * 5; if (d.y > 320) { d.y = 8; d.x = 6 + Math.random() * 164; } }
+      else {
+        d.y += dt * 150 * d.v * (Access.calm ? 0.6 : 1); d.x -= dt * 18 * d.v * (Access.calm ? 0.6 : 1);
+        if (d.y >= d.y1) { if (this.rips.length < 14 && !Access.calm) this.rips.push({ x: Math.round(d.x), y: Math.round(d.y), t: 0 }); d.y = 8 + Math.random() * 20; d.x = 6 + Math.random() * 190; d.y1 = 90 + Math.random() * 186; }
+        else if (d.x < -2) d.x += 180;
+      }
+    }
+    for (let i = this.rips.length - 1; i >= 0; i--) { this.rips[i].t += dt; if (this.rips[i].t > 0.5) this.rips.splice(i, 1); }
+  },
+  draw(ctx) {
+    const st = GAME.state; if (!st) return; if (!this.drops) this.init();
+    if (this.k > 0.01) {
+      const snow = this.kind(st) === 'neige', n = Math.round(this.k * (Access.calm ? 36 : 90));
+      for (let i = 0; i < n; i++) {
+        const d = this.drops[i], x = Math.round(d.x), y = Math.round(d.y);
+        if (snow) { P(ctx, x, y, 7); if (i % 3 === 0) { P(ctx, x + 1, y, 26); P(ctx, x, y + 1, 26); } }
+        else { P(ctx, x, y, 7); P(ctx, x + 1, y - 1, 26); P(ctx, x + 1, y - 2, 25); P(ctx, x + 2, y - 3, 25); }
+      }
+      for (const r of this.rips) { const a = r.t < 0.17 ? 0 : r.t < 0.34 ? 1 : 2; if (a === 0) P(ctx, r.x, r.y, 26); else { P(ctx, r.x - a, r.y, 26); P(ctx, r.x + a, r.y, 26); } }
+    }
+    if (this.sunny(st) && this.twk) { // quelques scintillements sur l'herbe : il fait chaud
+      for (const w of this.twk) { const on = Access.calm || Math.sin(this.t * 1.7 + w.ph) > 0.35; if (!on) continue; const x = Math.round(w.x), y = Math.round(w.y); P(ctx, x, y, 7); if (!Access.calm) { P(ctx, x - 1, y, 12); P(ctx, x + 1, y, 12); P(ctx, x, y - 1, 12); P(ctx, x, y + 1, 12); } }
+    }
+  }
+};
+
+/* ---- 13_weigh.js ---- */
+/* ==== 13 · la balance : peser les cochons, suivre leur croissance, soigner les petites pattes ====
+   Rien ici ne punit : le poids reste toujours « dans la courbe » (de petites variations d'un jour à l'autre, jamais de chute),
+   un soin des pattes est facultatif, un cochon aux ongles longs n'est pas moins heureux. Les gestes sont courts (une pesée = un toucher,
+   un soin = quatre touchers) et rapportent un peu de lien, parfois un cœur. */
+const WEIGH_KEEP = 14;                              // pesées gardées par cochon
+const NAIL_BASE = 9, NAIL_SPREAD = 5;               // les ongles demandent un soin tous les 9 à 13 jours, selon le cochon
+const NAIL_TOES = 4;
+const WEIGH_MILES = [                               // petites étapes, un cadeau chacune (jamais répétées)
+  { bit: 1, t: 'Première pesée',     m: n => n + ' est sur la balance. Sa courbe commence ici.',               h: 1, c: 0 },
+  { bit: 2, t: 'Un demi-kilo',        m: n => n + ' a dépassé 500 grammes : il grandit bien.',                    h: 1, c: 0 },
+  { bit: 4, t: 'Le cap du kilo',      m: n => n + ' pèse plus d’un kilo. Un vrai grand cochon !',                  h: 0, c: 3 },
+  { bit: 8, t: 'Une semaine de suivi', m: n => 'Sept pesées pour ' + n + ' : sa courbe raconte toute une semaine.', h: 0, c: 3 }
+];
+const NAIL_SAY = {                                  // chaque caractère vit le soin à sa façon
+  timide:   n => n + ' a fermé les yeux et s’est laissé faire, tout doucement.',
+  curieux:  n => n + ' a suivi chaque petit clic du regard.',
+  gourmand: n => n + ' a surtout surveillé vos poches, au cas où.',
+  calin:    n => n + ' a ronronné pendant tout le soin.',
+  sportif:  n => n + ' a déjà remis ses pattes en route : cap sur la course !',
+  bavard:   n => n + ' a commenté chaque clic d’un petit couinement.'
+};
+const WEIGH_TIP = 'Dans la vraie vie : une pesée par semaine, et un vétérinaire si le poids baisse ou que les ongles gênent.';
+
+const Weigh = {
+  // ---------- le poids ----------
+  adultG(p) { return 880 + ((hash32(p.id + ':adulte') >>> 0) % 420); },        // 880 à 1 299 g
+  birthG(p) { return 70 + ((hash32(p.id + ':naissance') >>> 0) % 31); },       // 70 à 100 g
+  base(p, d) { const A = this.adultG(p), b = this.birthG(p); return A - (A - b) * Math.exp(-Math.max(0, d) / 4.2); }, // la courbe « habituelle » (jours de jeu)
+  g(p, day) { // le poids d'un jour donné : la courbe habituelle, ±2,5 % d'un jour à l'autre
+    const u = ((hash32(p.id + ':w:' + day) >>> 0) % 1000) / 1000 - 0.5;
+    return Math.max(40, Math.round(this.base(p, day - p.born) * (1 + u * 0.05)));
+  },
+  band(p, day) { const b = this.base(p, day - p.born); return [b * 0.95, b * 1.05]; }, // la « zone douce » que montre le graphique
+  recs(p) { return Array.isArray(p.wt) ? p.wt : []; },
+  today(st, p) { const r = this.recs(p); return r.length && r[r.length - 1][0] === st.day ? r[r.length - 1][1] : 0; },
+  last(p) { const r = this.recs(p); return r.length ? r[r.length - 1] : null; },
+  // vrai si la pesée du jour est faite maintenant : renvoie {g, miles:[…]}
+  weigh(st, p) {
+    if (this.today(st, p)) return null;
+    const g = this.g(p, st.day); p.wt = this.recs(p).concat([[st.day, g]]).slice(-WEIGH_KEEP);
+    p.bond = (p.bond | 0) + 1;
+    const done = [], before = this.recs(p).slice(0, -1); let m = p.wm | 0;
+    const hit = bit => { if (!(m & bit)) { m |= bit; return true; } return false; };
+    if (hit(1)) done.push(WEIGH_MILES[0]);
+    // les caps de poids se fêtent quand on voit le cochon les franchir ; un adulte pesé pour la première fois les a déjà passés, sans fanfare
+    [[2, 500, 1], [4, 1000, 2]].forEach(c => { if (g >= c[1] && hit(c[0]) && before.length && before.every(r => r[1] < c[1])) done.push(WEIGH_MILES[c[2]]); });
+    if (p.wt.length >= 7 && hit(8)) done.push(WEIGH_MILES[3]);
+    p.wm = m;
+    for (const o of done) { if (o.h) Care.gain(o.h, 88, 120); if (o.c) Care.gain(o.c, 88, 128, 'clover'); }
+    Save.dirty();
+    return { g: g, miles: done };
+  },
+
+  // ---------- les ongles ----------
+  every(p) { return NAIL_BASE + ((hash32(p.id + ':ongles') >>> 0) % NAIL_SPREAD); },
+  sync(st) { // un cochon qui n'a jamais eu de soin a eu le dernier il y a un moment (différent pour chacun : ils ne sont jamais tous « à couper » d'un coup)
+    for (const p of st.pigs.concat(st.nursery ? st.nursery.pigs : [])) this.lastCare(st, p);
+  },
+  lastCare(st, p) { if (p.nl == null) p.nl = Math.max(p.born, st.day - ((hash32(p.id + ':dernier') >>> 0) % this.every(p))); return p.nl; },
+  prog(st, p) { return clamp((st.day - this.lastCare(st, p)) / this.every(p), 0, 1.5); },
+  can(st, p) { return p.age !== 'bebe' && this.prog(st, p) >= 0.6; },               // trop petit : pas de soin ; trop court : rien à faire
+  due(st) { return st.pigs.filter(p => p.age !== 'bebe' && this.prog(st, p) >= 1); }, // pour la pastille du menu
+  nailWord(st, p) { if (p.age === 'bebe') return 'trop petit'; const k = this.prog(st, p); return k >= 1 ? 'à couper' : k >= 0.6 ? 'un peu longs' : 'courts'; },
+  clawLen(st, p) { return Math.round(4 + 8 * Math.min(1, this.prog(st, p))); },
+  trim(st, p) { p.nl = st.day; p.bond = (p.bond | 0) + 2; Care.gain(1, 88, 120); Save.dirty(); },
+
+  // ---------- écrans ----------
+  open() { UI.close(); UI.card = null; UI.weigh = { mode: 'pick', pg: 0, pig: null, wob: -1, cut: [], bits: [], done: false }; AUD.pop(); UI.hintOnce('balance'); },
+  pigOf(st, id) { return st.pigs.find(p => p.id === id) || null; },
+  act(h) {
+    const a = UI.weigh, st = GAME.state; if (!a) return;
+    const pig = a.pig && st.pigs.indexOf(a.pig) >= 0 ? a.pig : null;
+    switch (h.id) {
+      case 'wg-close': UI.weigh = null; AUD.back(); break;
+      case 'wg-back': if (a.mode === 'paw') { a.mode = 'scale'; a.wob = -1; } else { a.mode = 'pick'; a.pig = null; a.wob = -1; } AUD.back(); break;
+      case 'wg-pprev': a.pg = Math.max(0, (a.pg | 0) - 1); AUD.pop(); break;
+      case 'wg-pnext': a.pg = (a.pg | 0) + 1; AUD.pop(); break;
+      case 'wg-pig': { const p = this.pigOf(st, h.data && h.data.id); if (p) { a.mode = 'scale'; a.pig = p; a.wob = -1; a.last = null; AUD.pop(); } break; }
+      case 'wg-go': if (a.mode === 'scale' && pig && a.wob < 0 && !this.today(st, pig)) { a.wob = UI.t; a.last = null; AUD.pop(); } break;
+      case 'wg-paw': if (a.mode === 'scale' && pig && this.can(st, pig)) { a.mode = 'paw'; a.cut = []; a.bits = []; a.done = false; a.t0 = UI.t; AUD.pop(); } break;
+      case 'wg-toe': {
+        if (a.mode !== 'paw' || !pig || a.done) break;
+        const i = h.data | 0; if (i < 0 || i >= NAIL_TOES || a.cut[i]) break;
+        a.cut[i] = UI.t; a.bits.push({ i: i, t: UI.t }); AUD.ploc(0);
+        if (a.cut.filter(Boolean).length >= NAIL_TOES) { a.done = true; a.say = (NAIL_SAY[phenotype(pig).caractere] || NAIL_SAY.curieux)(pig.name); this.trim(st, pig); AUD.chime(); if (phenotype(pig).caractere === 'calin') AUD.purr(pig, 1.2, 0.5, 88); }
+        break;
+      }
+    }
+  },
+  update() { // la pesée se pose toute seule quand le chiffre s'est arrêté
+    const a = UI.weigh, st = GAME.state; if (!a || a.mode !== 'scale' || a.wob < 0 || !a.pig) return;
+    if (UI.t - a.wob >= 1.5 && !this.today(st, a.pig) && st.pigs.indexOf(a.pig) >= 0) {
+      const r = this.weigh(st, a.pig); a.last = r; AUD.tink(5);
+      if (r && r.miles.length) { AUD.chime(); r.miles.forEach(o => UI.toast(o.t, o.m(a.pig.name) + (o.h ? ' +' + o.h + ' cœur.' : '') + (o.c ? ' +' + o.c + ' trèfles.' : ''), 'info')); }
+    }
+  },
+  fmt(g) { return g >= 1000 ? Math.floor(g / 1000) + ' ' + ('00' + (g % 1000)).slice(-3) + ' g' : g + ' g'; },
+
+  draw(ctx) {
+    const a = UI.weigh, st = GAME.state; if (!a) return;
+    if (a.pig && st.pigs.indexOf(a.pig) < 0) { a.mode = 'pick'; a.pig = null; } // le cochon est parti entre-temps
+    this.update();
+    UI.reg('wg-close', 0, 0, G.W, G.H, 'bg'); dimLayer(ctx);
+    if (a.mode === 'pick') return this.drawPick(ctx, a, st);
+    if (a.mode === 'paw') return this.drawPaw(ctx, a, st);
+    return this.drawScale(ctx, a, st);
+  },
+  drawPick(ctx, a, st) {
+    const px = 8, pw = 160, PER = 6, all = st.pigs, pages = Math.max(1, Math.ceil(all.length / PER)); a.pg = clamp(a.pg | 0, 0, pages - 1);
+    const list = all.slice(a.pg * PER, a.pg * PER + PER), rows = Math.max(1, Math.ceil(list.length / 2)), th = 46;
+    const tip = FONT.wrap(WEIGH_TIP, 144), h = 8 + 12 + 6 + 11 + 5 + rows * (th + 2) + 4 + tip.length * 10 + 4 + (pages > 1 ? 20 : 0) + 18 + 9, py = clamp(Math.round((BAR_Y - h) / 2), 4, 60);
+    UI.reg('wg-panel', px, py, pw, h); panel(ctx, px, py, pw, h);
+    ctext(ctx, 'La balance', px + (pw >> 1), py + 8, 13); R(ctx, px + 22, py + 19, pw - 44, 1, 17);
+    ctext(ctx, 'Qui monte sur la balance ?', px + (pw >> 1), py + 25, 14);
+    list.forEach((p, i) => {
+      const x = px + 8 + (i & 1) * 73, y = py + 25 + 11 + 5 + (i >> 1) * (th + 2), pr = UI.isPressed('wg-pig', p), t = this.today(st, p), l = this.last(p);
+      R(ctx, x, y, 71, th, 13); R(ctx, x + 1, y + 1, 69, th - 2, pr ? 17 : 29); miniPig(ctx, p, x + 35, y + 25, 1, 'stand');
+      const nm = fitText(p.name, 65); FONT.draw(ctx, nm, x + ((71 - FONT.width(nm)) >> 1), y + 27, 13, 1);
+      const sub = t ? this.fmt(t) : l ? 'à peser' : 'jamais pesé', sw = FONT.width(sub); FONT.draw(ctx, sub, x + ((71 - sw) >> 1), y + 36, t ? 10 : 3, 1);
+      if (this.can(st, p) && this.prog(st, p) >= 1) { R(ctx, x + 59, y + 3, 7, 7, 13); R(ctx, x + 60, y + 4, 5, 5, 28); } // ongles à couper
+      UI.reg('wg-pig', x, y, 71, th, p);
+    });
+    tip.forEach((l, i) => ctext(ctx, l, px + (pw >> 1), py + 25 + 11 + 5 + rows * (th + 2) + 4 + i * 10, 3));
+    if (pages > 1) {
+      const qy = py + h - 27 - 20, qc = px + (pw >> 1);
+      UI.btn(ctx, 'wg-pprev', qc - 52, qy, 26, 18, '', 'p'); UI.btn(ctx, 'wg-pnext', qc + 26, qy, 26, 18, '', 'n');
+      icon(ctx, 'left', qc - 41, qy + 6, 13); icon(ctx, 'right', qc + 37, qy + 6, 13); ctext(ctx, (a.pg + 1) + ' / ' + pages, qc, qy + 5, 14);
+    }
+    UI.btn(ctx, 'wg-close', px + (pw >> 1) - 30, py + h - 27, 60, 18, 'Fermer', 'wg');
+  },
+  drawScale(ctx, a, st) {
+    const pig = a.pig, px = 8, pw = 160, mid = px + (pw >> 1), h = 275, py = clamp(Math.round((BAR_Y - h) / 2), 4, 60);
+    UI.reg('wg-panel', px, py, pw, h); panel(ctx, px, py, pw, h);
+    ctext(ctx, fitText(pig.name, 136), mid, py + 8, 13); R(ctx, px + 22, py + 19, pw - 44, 1, 17);
+    const days = Math.max(0, st.day - pig.born);
+    ctext(ctx, AGE_LABEL[pig.age || 'adulte'] + ' · ' + days + (days > 1 ? ' jours' : ' jour'), mid, py + 24, 19);
+    // la scène : un cochon sur la balance
+    const sx = px + 8, sy = py + 36, sw = pw - 16, sh = 62, td = this.today(st, pig), wob = a.wob >= 0 && !td ? UI.t - a.wob : -1;
+    R(ctx, sx, sy, sw, sh, 13); R(ctx, sx + 1, sy + 1, sw - 2, sh - 2, 29);
+    const cx = sx + (sw >> 1), dip = wob >= 0 ? Math.round(Math.sin(Math.min(1, wob / 0.3) * Math.PI / 2) * 2) : (td ? 1 : 0);
+    miniPig(ctx, pig, cx, sy + 36 + dip, 1, 'stand');
+    R(ctx, cx - 34, sy + 37 + dip, 68, 4, 5); R(ctx, cx - 34, sy + 37 + dip, 68, 1, 7); R(ctx, cx - 34, sy + 40 + dip, 68, 1, 4);
+    R(ctx, cx - 36, sy + 41, 72, 19, 13); R(ctx, cx - 35, sy + 42, 70, 17, 4); R(ctx, cx - 35, sy + 42, 70, 1, 5);
+    R(ctx, cx - 24, sy + 44, 48, 12, 13); R(ctx, cx - 23, sy + 45, 46, 10, 8);
+    let shown = '--- g';
+    if (td) shown = this.fmt(td);
+    else if (wob >= 0) { const g = this.g(pig, st.day), k = Math.min(1, wob / 1.5), v = k >= 1 ? g : Math.round(g * (0.55 + 0.45 * k) + Math.sin(wob * 31) * 28 * (1 - k)); shown = this.fmt(Math.max(1, v)); }
+    FONT.draw(ctx, shown, cx - (FONT.width(shown) >> 1), sy + 47, 12, 1);
+    // le bouton de pesée
+    const by = sy + sh + 4;
+    if (td) { R(ctx, mid - 52, by, 104, 18, 17); ctext(ctx, 'Pesé aujourd’hui', mid, by + 5, 10); }
+    else if (wob >= 0) { R(ctx, mid - 52, by, 104, 18, 17); ctext(ctx, 'On ne bouge plus…', mid, by + 5, 14); }
+    else UI.btn(ctx, 'wg-go', mid - 52, by, 104, 18, 'Peser', 'wg');
+    const msg = td ? (a.last && a.last.g === td ? 'Noté dans sa courbe.' : 'Pesée du jour faite.') : this.recs(pig).length ? 'Pas encore pesé aujourd’hui.' : 'Sa courbe est encore vide.';
+    ctext(ctx, fitText(msg, 146), mid, by + 22, 14);
+    // la courbe
+    this.drawChart(ctx, pig, st, px + 8, by + 36, pw - 16, 56);
+    ctext(ctx, this.recs(pig).length ? 'Zone verte : poids habituel' : 'Les pesées s’ajoutent ici', mid, by + 96, 3);
+    // les ongles
+    const ny = by + 110, can = this.can(st, pig), word = this.nailWord(st, pig);
+    ctext(ctx, 'Pattes : ongles ' + (word === 'trop petit' ? 'trop petits' : word), mid, ny, can ? 13 : 14);
+    if (can) UI.btn(ctx, 'wg-paw', mid - 44, ny + 12, 88, 18, 'Soin des pattes', 'wg'); else if (pig.age === 'bebe') ctext(ctx, 'À partir de 3 jours.', mid, ny + 12, 3); else ctext(ctx, 'Rien à faire pour le moment.', mid, ny + 12, 3);
+    UI.btn(ctx, 'wg-back', px + 8, py + h - 27, 66, 18, 'Autres', 'wg'); UI.btn(ctx, 'wg-close', px + pw - 8 - 66, py + h - 27, 66, 18, 'Fermer', 'wg');
+  },
+  drawChart(ctx, pig, st, x, y, w, h) {
+    R(ctx, x, y, w, h, 13); R(ctx, x + 1, y + 1, w - 2, h - 2, 29);
+    const recs = this.recs(pig), d1 = st.day, d0 = Math.max(pig.born, d1 - (WEIGH_KEEP - 1)), span = Math.max(4, d1 - d0);
+    const ix = x + 28, iw = w - 28 - 5, iy = y + 5, ih = h - 10;           // la zone du tracé (marge gauche pour les repères en grammes)
+    let lo = 1e9, hi = 0;
+    for (let d = d0; d <= d1; d++) { const b = this.band(pig, d); lo = Math.min(lo, b[0]); hi = Math.max(hi, b[1]); }
+    for (const r of recs) { lo = Math.min(lo, r[1]); hi = Math.max(hi, r[1]); }
+    const step = hi - lo > 600 ? 200 : hi - lo > 250 ? 100 : 50; lo = Math.floor(lo / step) * step; hi = Math.max(lo + step, Math.ceil(hi / step) * step);
+    const X = d => Math.round(ix + (d - d0) / span * iw), Y = g => Math.round(iy + ih - (g - lo) / (hi - lo) * ih);
+    // la zone douce
+    for (let d = d0; d <= d1; d++) { const b = this.band(pig, d), xa = X(d), xb = d < d1 ? X(d + 1) : xa + 1, ya = Y(b[1]), yb = Y(b[0]); R(ctx, xa, ya, Math.max(1, xb - xa), Math.max(1, yb - ya), 12); }
+    // les repères
+    FONT.draw(ctx, String(hi), x + 4, iy - 3, 3, 1); FONT.draw(ctx, String(lo), x + 4, iy + ih - 5, 3, 1);
+    R(ctx, ix - 2, iy, 1, ih, 17); R(ctx, ix - 2, iy + ih, iw + 2, 1, 17);
+    // la courbe de ses pesées
+    const pts = recs.filter(r => r[0] >= d0).map(r => [X(r[0]), Y(r[1])]);
+    for (let i = 1; i < pts.length; i++) L(ctx, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], 19);
+    pts.forEach((q, i) => { const last = i === pts.length - 1; R(ctx, q[0] - 1, q[1] - 1, 3, 3, 13); P(ctx, q[0], q[1], last ? 28 : 20); });
+  },
+  drawPaw(ctx, a, st) {
+    const pig = a.pig, px = 8, pw = 160, mid = px + (pw >> 1), h = 218, py = clamp(Math.round((BAR_Y - h) / 2), 4, 60), t = UI.t;
+    UI.reg('wg-panel', px, py, pw, h); panel(ctx, px, py, pw, h);
+    ctext(ctx, 'Soin des pattes', mid, py + 8, 13); R(ctx, px + 22, py + 19, pw - 44, 1, 17);
+    ctext(ctx, fitText(pig.name, 136), mid, py + 24, 19);
+    const sx = px + 8, sy = py + 38, sw = pw - 16, sh = 92; R(ctx, sx, sy, sw, sh, 13); R(ctx, sx + 1, sy + 1, sw - 2, sh - 2, 29);
+    const cx = sx + (sw >> 1), n = a.cut.filter(Boolean).length, long0 = Math.min(12, this.clawLen(st, pig));
+    E(ctx, cx, sy + 66, 30, 19, 22); E(ctx, cx, sy + 66, 29, 18, 23); E(ctx, cx, sy + 69, 17, 8, 22); E(ctx, cx, sy + 68, 16, 7, 24);
+    for (let i = 0; i < NAIL_TOES; i++) {
+      const off = [-33, -11, 11, 33][i], tx = cx + off, ty = sy + 44 + (Math.abs(off) > 20 ? 7 : 0);
+      E(ctx, tx, ty, 9, 10, 22); E(ctx, tx, ty, 8, 9, 23); E(ctx, tx - 2, ty - 2, 3, 3, 24);
+      const ct = a.cut[i], k = ct ? clamp((t - ct) / 0.25, 0, 1) : 0, len = Math.round(long0 + (4 - long0) * k), top = ty - 10;
+      R(ctx, tx - 2, top - len, 4, len, 13); R(ctx, tx - 1, top - len + 1, 2, len - 1, ct ? 6 : 7); R(ctx, tx - 1, top - 2, 2, 2, 22);
+      if (!ct && !a.done) { const bl = ((t * 2.5) | 0) & 1; R(ctx, tx - 4, top - len - 2, 8, 1, bl ? 28 : 13); } // le trait de coupe, qui clignote doucement
+      UI.reg('wg-toe', tx - 11, top - long0 - 3, 22, long0 + 30, i);
+    }
+    for (const b of a.bits) { const k = (t - b.t) / 0.6; if (k < 0 || k > 1) continue; const off = [-33, -11, 11, 33][b.i], tx = cx + off, ty = sy + 44 + (Math.abs(off) > 20 ? 7 : 0); R(ctx, tx + 2, ty - 14 + Math.round(k * 26), 2, 1, 6); R(ctx, tx - 4, ty - 12 + Math.round(k * 22), 2, 1, 6); }
+    let y = sy + sh + 6;
+    if (a.done) { FONT.wrap(a.say || '', 144).forEach(l => { ctext(ctx, l, mid, y, 13); y += 11; }); y += 3; ctext(ctx, '+1 cœur · lien +2', mid, y, 19); }
+    else { FONT.wrap('Touchez chaque ongle qui clignote : un petit clic, et c’est fait.', 144).forEach(l => { ctext(ctx, l, mid, y, 14); y += 11; }); y += 3; ctext(ctx, n + ' / ' + NAIL_TOES, mid, y, 13); }
+    UI.btn(ctx, 'wg-back', mid - 30, py + h - 27, 60, 18, a.done ? 'Terminé' : 'Retour', 'wg');
+  }
+};
+
 /* ---- 14_ui.js ---- */
 /* ==== 14 · interface : titre, bandeaux, carte d'identité, galerie de pelages, réglages ==== */
 const GAME = { state: null, world: null, ents: [], env: null, playing: false };
@@ -6649,21 +8018,24 @@ function drawPortrait(ctx, pig, x, y, w, h, pose, f) {
 const clockStr = t => { if (!t) return 'jamais'; const d = new Date(t); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); };
 
 const UI = {
-  screen: 'title', card: null, settings: false, comfort: false, bu: false, menu: false, market: null, place: null, seedpick: null, letter: false, nurs: null, birth: null, arrive: null, book: null, adopt: null, season: false, contest: null, moment: null, postcard: null, resetArm: 0, endArm: 0, toasts: [], hits: [], pressed: null, down: false, t: 0, gallery: null,
+  screen: 'title', card: null, settings: false, comfort: false, bu: false, menu: false, market: null, place: null, seedpick: null, letter: false, nurs: null, birth: null, arrive: null, book: null, adopt: null, weigh: null, season: false, web: null, contest: null, moment: null, postcard: null, resetArm: 0, endArm: 0, toasts: [], hits: [], pressed: null, down: false, t: 0, gallery: null,
   // Les bandeaux font la queue : deux à l'écran au plus, les autres attendent leur tour (leur temps de lecture ne commence qu'à l'affichage)
   // et aucun n'est coupé par le suivant. Un bandeau de même titre qu'un autre (« Une bulle ! » avec un autre conseil) le remplace au lieu de s'empiler.
   toastShown: 2, toastQueue: 10,
   toast(title, msg, group) {
-    msg = msg || ''; const lines = FONT.wrap(msg, 144), dur = Access.toastSec(title.length + msg.length), same = this.toasts.find(t => t.title === title);
+    msg = msg || ''; Focus.say(title + '. ' + msg); title = fitText(title, 148); const lines = FONT.wrap(msg, 144), dur = Access.toastSec(title.length + msg.length), same = this.toasts.find(t => t.title === title);
     if (same) { same.lines = lines; same.dur = dur; same.t = Math.min(same.t, 0.25); return; }
     this.toasts.push({ title: title, lines: lines, t: 0, dur: dur, group: group });
     while (this.toasts.length > this.toastQueue) this.toasts.splice(this.toastShown, 1); // la file déborde : on laisse partir le plus ancien parmi ceux qui attendent
   },
-  closeComfort() { this.comfort = false; if (this.screen === 'title') this.settings = false; }, // sur l'écran-titre, il n'y a pas de page « Réglages » derrière
-  closeBackup() { this.bu = false; Backup.conf = null; Backup.page = ''; if (this.screen === 'title') this.settings = false; },
+  closeComfort() { this.comfort = false; this.leaveSettings(); },
+  leaveSettings() { // sur l'écran-titre, ou si l'on venait du menu, il n'y a pas de page « Réglages » derrière : on retourne d'où l'on vient
+    if (this.screen === 'title') this.settings = false; else if (this.fromMenu) { this.settings = false; this.fromMenu = false; this.menu = true; }
+  }, // sur l'écran-titre, il n'y a pas de page « Réglages » derrière
+  closeBackup() { this.bu = false; Backup.conf = null; Backup.page = ''; this.leaveSettings(); },
   hushed() { return this.modal() && !this.place; }, // les bandeaux attendent qu'on ait fini de lire un panneau
-  modal() { return !!(this.menu || this.market || this.place || this.seedpick || this.letter || this.nurs || this.birth || this.arrive || this.book || this.adopt || this.season || this.contest || this.moment || this.photo || this.album); },
-  close() { this.menu = false; this.market = null; this.seedpick = null; this.letter = false; this.nurs = null; this.arrive = null; this.book = null; this.adopt = null; this.season = false; this.postcard = null; this.endArm = 0; this.album = null; },
+  modal() { return !!(this.menu || this.market || this.place || this.seedpick || this.letter || this.nurs || this.birth || this.arrive || this.book || this.adopt || this.weigh || this.season || this.web || this.plat || this.contest || this.moment || this.photo || this.album); },
+  close() { this.menu = false; this.fromMenu = false; this.market = null; this.seedpick = null; this.letter = false; this.nurs = null; this.arrive = null; this.book = null; this.adopt = null; this.weigh = null; this.season = false; this.web = null; this.plat = null; this.postcard = null; this.endArm = 0; this.album = null; },
   hintOnce(k) { // un message d'accueil par sujet, une seule fois pour toute la partie
     const st = GAME.state; if (!st || !HINTS[k]) return; st.hints = st.hints || {};
     if (st.hints[k]) return; st.hints[k] = 1; Save.dirty(); this.toast(HINTS[k].t, HINTS[k].m, 'info');
@@ -6702,8 +8074,10 @@ const UI = {
       case 'gallery-roll': this.rollGallery(); AUD.pop(); break;
       case 'gallery-pig': this.card = { pig: h.data, preview: true }; AUD.pop(); break;
       case 'settings-open': this.menu = false; this.settings = true; this.resetArm = 0; AUD.pop(); break;
-      case 'settings-close': this.settings = false; this.comfort = false; this.bu = false; AUD.back(); break;
-      case 'comfort-open': this.comfort = true; AUD.pop(); break;
+      case 'settings-close': this.settings = false; this.comfort = false; this.bu = false; this.fromMenu = false; AUD.back(); break;
+      case 'comfort-open': if (h.data === 'm') { this.menu = false; this.settings = true; this.fromMenu = true; } this.comfort = true; AUD.pop(); break;
+      case 'bu-open': if (h.data === 'm') { this.menu = false; this.settings = true; this.fromMenu = true; } Backup.act(h); break;
+      case 'menu-tab': Menu.tab = h.data; AUD.pop(); break;
       case 'comfort-title': AUD.init(); this.settings = true; this.comfort = true; AUD.pop(); break; // depuis l'écran-titre : régler avant d'entrer
       case 'comfort-close': this.closeComfort(); AUD.back(); break;
       case 'cf-vol': AUD.init(); Access.set('vol', (Access.vol + 1) % 3); AUD.pop(); break;
@@ -6716,14 +8090,19 @@ const UI = {
         else this.resetArm = 4;
         break;
       case 'card-close': this.card = null; AUD.back(); break;
-      case 'card-page': this.card.page = this.card.page ? 0 : 1; AUD.pop(); break;
-      case 'card-habits': this.card.page = 2; AUD.pop(); UI.hintOnce('habits'); break;
+      case 'card-page': if (!this.card) break; this.card.page = this.card.page ? 0 : 1; AUD.pop(); break;
+      case 'card-fam': if (!this.card) break; this.card.page = 1; AUD.pop(); break;
+      case 'card-links': if (!this.card) break; this.card.page = 3; this.card.sel = 0; AUD.pop(); UI.hintOnce('liens'); break;
+      case 'links-open': Ties.open(0); break;
+      case 'plat-open': Plat.tap(); break;
+      case 'card-habits': if (!this.card) break; this.card.page = 2; AUD.pop(); UI.hintOnce('habits'); break;
       case 'season-open': Season.open(); break;
       case 'card-name': this.card = null; Nurs.openBirth(null, true); break;
-      case 'card-adopt': Adopt.open(this.card.pig); break;
+      case 'card-adopt': if (!this.card) break; Adopt.open(this.card.pig); break;
       case 'chambre-open': Nurs.open(); break;
       case 'book-open': Book.open(0); break;
       case 'adopt-open': Adopt.open(null); break;
+      case 'weigh-open': Weigh.open(); break;
       case 'curieux': GAME.state.settings.curieux = !GAME.state.settings.curieux; Save.dirty(); AUD.pop(); break;
       case 'phase': Time.advance(); break;
       case 'menu-open': this.close(); this.menu = true; AUD.pop(); break;
@@ -6736,8 +8115,8 @@ const UI = {
       case 'world': this.worldTap(x, y); break;
       default: {
         const m = h.id.slice(0, 3);
-        if (m === 'mk-') Market.act(h, x, y); else if (m === 'gd-') Garden.act(h, x, y); else if (m === 'ml-') Mail.act(h, x, y); else if (m === 'pl-') Deco.act(h, x, y); else if (m === 'ph-' || m === 'al-') Photo.act(h);
-        else if (m === 'nu-') Nurs.act(h); else if (m === 'nb-') Nurs.actBirth(h); else if (m === 'bk-') Book.act(h); else if (m === 'ad-') Adopt.act(h); else if (m === 'ar-') Arrive.act(h); else if (m === 'se-') Season.act(h); else if (m === 'rm-') Rare.act(h); else if (m === 'bu-') Backup.act(h);
+        if (m === 'ti-') Ties.act(h); else if (m === 'pt-') Plat.act(h); else if (m === 'mk-') Market.act(h, x, y); else if (m === 'gd-') Garden.act(h, x, y); else if (m === 'ml-') Mail.act(h, x, y); else if (m === 'pl-') Deco.act(h, x, y); else if (m === 'ph-' || m === 'al-') Photo.act(h);
+        else if (m === 'nu-') Nurs.act(h); else if (m === 'nb-') Nurs.actBirth(h); else if (m === 'bk-') Book.act(h); else if (m === 'ad-') Adopt.act(h); else if (m === 'wg-') Weigh.act(h); else if (m === 'ar-') Arrive.act(h); else if (m === 'se-') Season.act(h); else if (m === 'rm-') Rare.act(h); else if (m === 'bu-') Backup.act(h);
       }
     }
   },
@@ -6778,15 +8157,18 @@ const UI = {
       if (this.nurs) Nurs.draw(ctx);
       if (this.book) Book.draw(ctx);
       if (this.adopt) Adopt.draw(ctx);
+      if (this.weigh) Weigh.draw(ctx);
       if (this.arrive) Arrive.draw(ctx);
       if (this.season) Season.draw(ctx);
+      if (this.web) Ties.draw(ctx);
+      if (this.plat) Plat.draw(ctx);
       if (this.contest) Season.drawContest(ctx);
       if (this.moment) Rare.drawMoment(ctx);
       if (this.album) Photo.drawAlbum(ctx);
       if (this.birth) Nurs.drawBirth(ctx);
       this.drawToasts(ctx);
     } else this.toastRects = [];
-    if (Care.fade) Care.drawFade(ctx);
+    if (Care.fade) Care.drawFade(ctx); else Focus.draw(ctx);
   },
   btn(ctx, id, x, y, w, h, label, data) {
     const pr = this.isPressed(id, data); button(ctx, x, y, w, h, pr, false);
@@ -6797,8 +8179,10 @@ const UI = {
     R(ctx, 0, 0, G.W, HUD_H, 14); R(ctx, 0, 0, G.W, 1, 16); R(ctx, 0, HUD_H - 2, G.W, 1, 13); R(ctx, 0, HUD_H - 1, G.W, 1, 1);
     const st = GAME.state, ph = st.phase | 0; Care.drawHud(ctx);
     const ic = ICON[PHASES[ph].icon], avail = Care.hudLeft - 20;
-    icon(ctx, PHASES[ph].icon, 9 - (ic[0].length >> 1), 8 - (ic.length >> 1), ph === 2 ? 26 : 27);
-    const sn = Season.info(st).name + ' ' + Season.dayIn(st.day); let label = sn + ' · ' + PHASES[ph].name; if (FONT.width(label) > avail) label = sn;
+    const wi = Weather.icon(st), wic = wi ? ICON[wi] : null; // pluie, neige, ciel couvert : l'icône du temps remplace celle du moment
+    if (wic) icon(ctx, wi, 9 - (wic[0].length >> 1), 8 - (wic.length >> 1), wi === 'flake' ? 7 : 26);
+    else icon(ctx, PHASES[ph].icon, 9 - (ic[0].length >> 1), 8 - (ic.length >> 1), ph === 2 ? 26 : 27);
+    const sn = Season.info(st).name + ' ' + Season.dayIn(st.day); let label = sn + ' · ' + PHASES[ph].name; if (FONT.width(label) > avail) label = sn; if (FONT.width(label) > avail) label = Season.info(st).name.slice(0, 3) + '. ' + Season.dayIn(st.day); if (FONT.width(label) > avail) label = String(Season.dayIn(st.day));
     text(ctx, label, 17, 4, 7, 13);
   },
   iconBtn(ctx, id, x, y, name, dim) {
@@ -6821,22 +8205,7 @@ const UI = {
     ctext(ctx, this.endArm > 0 ? 'Vraiment ?' : PHASES[ph].btn, bx + (bw >> 1), by + 5 + (pr ? 1 : 0), 13);
     this.reg('phase', bx, by, bw, bh);
   },
-  drawMenu(ctx) {
-    this.reg('menu-close', 0, 0, G.W, G.H, 'bg'); dimLayer(ctx);
-    const w = 130, h = 232, x = 5, y = BAR_Y - h - 6, st = GAME.state, on = st.settings.sound;
-    this.reg('menu', x, y, w, h); panel(ctx, x, y, w, h);
-    ctext(ctx, 'Menu', x + (w >> 1), y + 8, 13); R(ctx, x + 24, y + 19, w - 48, 1, 17);
-    const dot = (bx, by2) => { R(ctx, bx, by2, 7, 7, 13); R(ctx, bx + 1, by2 + 1, 5, 5, 28); }, nreq = st.reqs.length, nun = Life.unread(st), nnm = Life.nameless(st).length;
-    this.btn(ctx, 'season-open', x + 10, y + 25, w - 20, 18, 'Saison', 'm'); if (Season.contestDue(st) || st.sea.obj.some(o => !o.d && Season.prog(o) >= o.t)) dot(x + w - 12, y + 21);
-    this.btn(ctx, 'chambre-open', x + 10, y + 46, w - 20, 18, 'Chambre des petits', 'm'); if (st.nursery || nnm) dot(x + w - 12, y + 42);
-    this.btn(ctx, 'book-open', x + 10, y + 67, w - 20, 18, 'Carnet', 'm'); if (nun) dot(x + w - 12, y + 63);
-    this.btn(ctx, 'adopt-open', x + 10, y + 88, w - 20, 18, 'Adoptions', 'm'); if (nreq) dot(x + w - 12, y + 84);
-    this.btn(ctx, 'photo-open', x + 10, y + 109, w - 20, 18, 'Photo du soir', 'm');
-    this.btn(ctx, 'album-open', x + 10, y + 130, w - 20, 18, 'Album photo', 'm');
-    this.btn(ctx, 'gallery-open', x + 10, y + 151, w - 20, 18, 'Cochons au hasard', 'm');
-    this.btn(ctx, 'sound', x + 10, y + 172, w - 20, 18, 'Son : ' + (on ? 'oui' : 'non'), 'm');
-    this.btn(ctx, 'settings-open', x + 10, y + 193, w - 20, 18, 'Réglages', 'm');
-  },
+  drawMenu(ctx) { Menu.draw(ctx); },
   drawTitle(ctx) {
     this.reg('title-start', 0, 0, G.W, G.H);
     this.btn(ctx, 'comfort-title', 34, 10, 108, 18, 'Son et confort', 'set');
@@ -6856,10 +8225,10 @@ const UI = {
   },
   drawToasts(ctx) {
     let y = HUD_H + 4; this.toastRects = []; if (this.hushed()) return;
-    for (const t of this.toasts.slice(0, this.toastShown)) {
+    for (const [ti, t] of this.toasts.slice(0, this.toastShown).entries()) {
       const h = 14 + t.lines.length * 11, a = Math.min(1, t.t / 0.25), out = t.t > t.dur - 0.5;
       if (out && !Access.calm && ((t.t * 14) | 0) % 2) { y += h + 3; continue; }
-      const yy = Math.round(y - (1 - a) * 16);
+      const yy = Math.round(y - (ti === 0 ? (1 - a) * 6 : 0)); // seul le premier bandeau glisse : les suivants ne passent jamais sur le précédent
       this.toastRects.push({ x: 8, y: yy, w: 160, h: h }); this.reg('toast', 8, yy, 160, h, t);
       R(ctx, 8, yy, 160, h, 0); R(ctx, 9, yy + 1, 158, h - 2, 1);
       FONT.draw(ctx, t.title, 14, yy + 4, 27, 1);
@@ -6873,41 +8242,44 @@ const UI = {
     dimLayer(ctx);
     if (c.page === 1 && !c.preview) return Adopt.drawFamily(ctx, c);
     if (c.page === 2 && !c.preview) return Season.drawHabits(ctx, c);
-    const bio = FONT.wrap(pig.bio || '', 134);
-    const q = pig.quirks.map(k => ((pig.known || []).indexOf(k) >= 0) ? { t: FONT.wrap(QUIRKS[k], 128), known: true } : { t: ['? à observer…'], known: false });
-    const qh = q.reduce((s, z) => s + z.t.length * 11 + 2, 0);
-    const H = 8 + 56 + 5 + 15 + 3 + 11 + 11 + 11 + (pig.mut ? 11 : 0) + (c.preview ? 0 : 11) + 11 + 11 + 11 + 5 + bio.length * 11 + 5 + 12 + qh + 5 + 18 + 8;
-    const px = 8, pw = 160, py = clamp(Math.round((BAR_Y + 6 - H) / 2), 6, 60);
+    if (c.page === 3 && !c.preview) return Ties.drawLinks(ctx, c);
+    // La fiche est composée ligne par ligne : la hauteur du cadre se déduit de ce qu'on y met, donc rien ne peut dépasser.
+    const px = 8, pw = 160, PH = 52, cx = px + (pw >> 1), pv = !!c.preview, rows = [];
+    const bio = FONT.wrap(pig.bio || '', 140).slice(0, 5);
+    const q = pig.quirks.map(k => ((pig.known || []).indexOf(k) >= 0) ? { t: FONT.wrap(QUIRKS[k], 132).slice(0, 3), known: true } : { t: ['? à observer…'], known: false });
+    const nm = pig.name, sc = FONT.width(nm, 2) <= 140 ? 2 : 1, pel = pelageLabel(pig), mutN = pig.mut && MUT[pig.mut] ? MUT[pig.mut].name : '';
+    rows.push({ h: 18, f: y => FONT.draw(ctx, nm, px + ((pw - FONT.width(nm, sc)) >> 1), y + (sc === 2 ? 0 : 4), 13, sc) });
+    if (mutN && FONT.width(pel + ' · ' + mutN) <= 146) rows.push({ h: 10, f: y => ctext(ctx, pel + ' · ' + mutN, cx, y, 19) });
+    else { rows.push({ h: 10, f: y => ctext(ctx, fitText(pel, 146), cx, y, 19) }); if (mutN) rows.push({ h: 10, f: y => ctext(ctx, mutN, cx, y, 19) }); }
+    rows.push({ h: 10, f: y => ctext(ctx, fitText(poilLabel(pig) + (pig.age && pig.age !== 'adulte' ? ' · ' + AGE_LABEL[pig.age].toLowerCase() : ''), 146), cx, y, 14) });
+    rows.push({ h: 10, f: y => ctext(ctx, 'Caractère : ' + GENES.caractere.label[ph.caractere], cx, y, 13) });
+    if (!pv) rows.push({ h: 10, f: y => {
+      const lv = BOND_STEPS.filter(s => (pig.bond | 0) >= s).length, lw = FONT.width('Confiance'), x0 = px + ((pw - (lw + 6 + 40)) >> 1);
+      FONT.draw(ctx, 'Confiance', x0, y, 13, 1); for (let i = 0; i < 5; i++) S(ctx, FXS.heart, x0 + lw + 6 + i * 8, y + 1, { '#': i < lv ? 28 : 17 });
+    } });
+    rows.push({ h: 10, f: y => ctext(ctx, fitText('Adore : ' + (pig.kfav && !pv ? pig.fav : '? à découvrir'), 146), cx, y, pig.kfav && !pv ? 14 : 3) });
+    rows.push({ h: 10, f: y => ctext(ctx, fitText('N’aime pas : ' + (pig.khate && !pv ? pig.hate : '? à découvrir'), 146), cx, y, pig.khate && !pv ? 14 : 3) });
+    rows.push({ h: 10, f: y => ctext(ctx, pv ? 'Foin préféré : ? à découvrir' : Hay.line(pig), cx, y, !pv && Hay.known(pig) ? 14 : 3) });
+    const cl = Coin.cardLine(pig, pv); rows.push({ h: 15, f: y => ctext(ctx, fitText(cl.t, 146), cx, y, cl.c) });
+    bio.forEach((l, i) => rows.push({ h: i === bio.length - 1 ? 14 : 10, f: y => ctext(ctx, l, cx, y, 13) }));
+    rows.push({ h: 13, f: y => { R(ctx, px + 14, y + 4, pw - 28, 1, 17); ctext(ctx, pv ? 'Manies (aperçu)' : 'Manies', cx, y, 19, 29); } });
+    q.forEach((z, zi) => z.t.forEach((l, i) => rows.push({ h: i === z.t.length - 1 ? 12 : 10, f: y => { if (z.known) { if (i === 0) S(ctx, FXS.heart, px + 10, y + 1, { '#': 28 }); FONT.draw(ctx, l, px + 18, y, 13, 1); } else FONT.draw(ctx, l, px + 18, y, 3, 1); } })));
+    const H = 8 + PH + 5 + rows.reduce((n, r) => n + r.h, 0) + 3 + 18 + 8, py = clamp(Math.round((BAR_Y + 6 - H) / 2), 4, 60);
     this.reg('card', px, py, pw, H);
     panel(ctx, px, py, pw, H);
     let y = py + 8;
-    drawPortrait(ctx, pig, px + 22, y, 116, 56, 'stand', ((this.t / 1.2) | 0) & 1);
-    y += 61;
-    const nm = pig.name, sc = FONT.width(nm, 2) <= 140 ? 2 : 1;
-    FONT.draw(ctx, nm, px + ((pw - FONT.width(nm, sc)) >> 1), y + (sc === 2 ? 0 : 4), 13, sc); y += 18;
-    ctext(ctx, pelageLabel(pig), px + (pw >> 1), y, 19); y += 11;
-    if (pig.mut && MUT[pig.mut]) { ctext(ctx, MUT[pig.mut].name, px + (pw >> 1), y, 19); y += 11; }
-    ctext(ctx, poilLabel(pig) + (pig.age && pig.age !== 'adulte' ? ' · ' + AGE_LABEL[pig.age].toLowerCase() : ''), px + (pw >> 1), y, 14); y += 11;
-    ctext(ctx, 'Caractère : ' + GENES.caractere.label[ph.caractere], px + (pw >> 1), y, 13); y += 11;
-    if (!c.preview) {
-      const lv = BOND_STEPS.filter(s => (pig.bond | 0) >= s).length, cx0 = px + (pw >> 1) - 33;
-      const lw = FONT.width('Confiance'), x0 = px + ((pw - (lw + 6 + 40)) >> 1);
-      FONT.draw(ctx, 'Confiance', x0, y, 13, 1);
-      for (let i = 0; i < 5; i++) S(ctx, FXS.heart, x0 + lw + 6 + i * 8, y + 1, { '#': i < lv ? 28 : 17 });
-      y += 11;
-    }
-    ctext(ctx, 'Adore : ' + (pig.kfav && !c.preview ? pig.fav : '? à découvrir'), px + (pw >> 1), y, pig.kfav && !c.preview ? 14 : 3); y += 11;
-    ctext(ctx, 'N’aime pas : ' + (pig.khate && !c.preview ? pig.hate : '? à découvrir'), px + (pw >> 1), y, pig.khate && !c.preview ? 14 : 3); y += 11;
-    const cl = Coin.cardLine(pig, c.preview); ctext(ctx, cl.t, px + (pw >> 1), y, cl.c); y += 16;
-    bio.forEach(l => { ctext(ctx, l, px + (pw >> 1), y, 13); y += 11; }); y += 5;
-    R(ctx, px + 14, y + 4, pw - 28, 1, 17); ctext(ctx, c.preview ? 'Manies (aperçu)' : 'Manies', px + (pw >> 1), y, 19, 29); y += 13;
-    q.forEach(z => {
-      z.t.forEach((l, i) => { if (z.known) { if (i === 0) S(ctx, FXS.heart, px + 10, y + 1, { '#': 28 }); FONT.draw(ctx, l, px + 18, y, 13, 1); } else FONT.draw(ctx, l, px + 18, y, 3, 1); y += 11; });
-      y += 2;
-    });
+    drawPortrait(ctx, pig, px + 22, y, 116, PH, 'stand', ((this.t / 1.2) | 0) & 1);
+    y += PH + 5;
+    rows.forEach(r => { r.f(y); y += r.h; });
     y += 3;
-    if (c.preview) this.btn(ctx, 'card-close', px + 50, y, 60, 18, 'Fermer', 'btn');
-    else { this.btn(ctx, 'card-page', px + 6, y, 48, 18, 'Famille', 'btn'); this.btn(ctx, 'card-habits', px + 56, y, 48, 18, 'Habits', 'btn'); this.btn(ctx, 'card-close', px + 106, y, 48, 18, 'Fermer', 'btn'); }
+    if (pv) this.btn(ctx, 'card-close', px + 50, y, 60, 18, 'Fermer', 'btn');
+    else {
+      this.btn(ctx, 'card-page', px + 6, y, 48, 18, 'Famille', 'btn'); this.btn(ctx, 'card-habits', px + 56, y, 48, 18, 'Habits', 'btn'); this.btn(ctx, 'card-links', px + 106, y, 48, 18, 'Liens', 'btn');
+      this.crossBtn(ctx, 'card-close', px + pw - 21, py + 4);
+    }
+  },
+  crossBtn(ctx, id, x, y) { // petite croix de fermeture en haut à droite d'un cadre (18 × 18)
+    const pr = this.isPressed(id); button(ctx, x, y, 18, 18, pr, false); icon(ctx, 'cross', x + 6, y + 6 + (pr ? 1 : 0), 13); this.reg(id, x, y, 18, 18);
   },
   drawGallery(ctx) {
     this.reg('gallery-bg', 0, 0, G.W, G.H);
@@ -6973,7 +8345,7 @@ const UI = {
     }
     FONT.draw(ctx, sv.ok ? 'Enregistré à ' + clockStr(sv.ok) : 'Pas encore enregistré', px + 12, y, 14, 1); y += 17;
     this.btn(ctx, 'reset', px + 12, y, pw - 24, 18, this.resetArm > 0 ? 'Sûr ? Toucher encore' : 'Nouvelle partie', 'set'); y += 26;
-    ctext(ctx, 'Version 1.2', px + (pw >> 1), y, 14); y += 16;
+    ctext(ctx, 'Version 1.8', px + (pw >> 1), y, 14); y += 16;
     this.btn(ctx, 'settings-close', px + (pw >> 1) - 30, y, 60, 18, 'Fermer', 'set');
   }
 };
@@ -7010,7 +8382,7 @@ const UI = {
       return makeEnt(p, pos.x, pos.y, r() < 0.5 ? 1 : -1);
     });
     GAME.env.ents = GAME.ents; BFLY.init(GAME.world, r);
-    Life.sync(st); Care.sync(st); Time.sync(st); Garden.sync(st); Mail.sync(st); Deco.sync(st);
+    Life.sync(st); Care.sync(st); Time.sync(st); Garden.sync(st); Mail.sync(st); Deco.sync(st); Weigh.sync(st); Weather.k = Weather.raining(st) ? 1 : 0; Weather.announce(true);
     AUD.on = st.settings.sound;
   };
   // un cochon quitte ou rejoint le refuge en cours de journée (Chambre douillette, adoption) sans bousculer les autres
@@ -7052,7 +8424,8 @@ const UI = {
     for (const e of GAME.ents) list.push({ y: e.y + 0.01, e: e });
     list.sort((a, b) => a.y - b.y);
     for (const it of list) {
-      if (it.o) ctx.drawImage(it.o.spr, it.o.x - it.o.ox + (it.o.n === 'bowl' ? bowlDx() : 0), it.o.y - it.o.oy);
+      if (it.o && it.o.n === 'bowl' && Plat.served()) ctx.drawImage(Plat.worldArt(), it.o.x - 10, it.o.y - 8); // le plat du jour prend la place de la gamelle
+      else if (it.o) ctx.drawImage(it.o.spr, it.o.x - it.o.ox + (it.o.n === 'bowl' ? bowlDx() : 0), it.o.y - it.o.oy);
       else if (it.t) { const t = it.t; ctx.drawImage(w.tuftSpr[Math.sin(time * 1.7 + t.x * 0.07 + t.y * 0.03) > 0.1 ? 1 : 0], t.x - 3, t.y - 5); }
       else if (it.f) { const f = it.f; ctx.drawImage(f.spr[Math.sin(time * 1.5 + f.x * 0.06 + f.ph) > 0.2 ? 1 : 0], f.x - 3, f.y - 7); }
       else if (it.fn) it.fn(ctx);
@@ -7066,13 +8439,14 @@ const UI = {
   function update(dt) {
     G.time += dt; const env = GAME.env; env.time = G.time; env.playing = GAME.playing; if (NUDGE.t > 0) NUDGE.t = Math.max(0, NUDGE.t - dt);
     for (const e of GAME.ents) entUpdate(e, dt, env);
-    Care.update(dt, env); Time.update(dt); Garden.update(dt); Coin.update(dt);
+    Ties.update(dt, env);
+    Care.update(dt, env); Time.update(dt); Weather.update(dt); Garden.update(dt); Coin.update(dt); Plat.update(dt);
     BFLY.update(dt, GAME.world, rngMain); FX.update(dt, GAME.world); UI.update(dt);
     if (GAME.playing) { AUD.tick(dt); GAME.state.play += dt; }
     Save.tick();
   }
   function render() {
-    if (UI.screen !== 'gallery') { renderWorld(L0, G.time); Time.draw(L0); if (Photo.want) Photo.grab(L0); }
+    if (UI.screen !== 'gallery') { renderWorld(L0, G.time); Time.draw(L0); Weather.draw(L0); if (Photo.want) Photo.grab(L0); }
     UI.draw(L0);
   }
   // ---------- marges décorées : sur un grand écran, le jeu est entouré d'une haie fleurie plutôt que d'un aplat sombre ----------
@@ -7131,7 +8505,7 @@ const UI = {
   view.addEventListener('pointerdown', ev => {
     ev.preventDefault(); if (activeId !== null) return; activeId = ev.pointerId;
     try { view.setPointerCapture(ev.pointerId); } catch (e) { /* ok */ }
-    AUD.init(); if (AUD.ctx) AUD.setOn(GAME.state.settings.sound);
+    AUD.init(); if (AUD.ctx) AUD.setOn(GAME.state.settings.sound); Focus.i = -1;
     const p = lp(ev); Care.press(p[0], p[1]); UI.press(p[0], p[1]);
   });
   view.addEventListener('pointermove', ev => {
@@ -7146,8 +8520,11 @@ const UI = {
   view.addEventListener('pointercancel', ev => { if (ev.pointerId === activeId) { activeId = null; UI.pressed = null; UI.down = false; Care.pend = null; Care.drag = null; } });
   view.addEventListener('contextmenu', ev => ev.preventDefault());
   window.addEventListener('keydown', ev => {
+    const typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (!typing && ev.key === 'Tab') { ev.preventDefault(); AUD.init(); try { Focus.move(ev.shiftKey ? -1 : 1); } catch (e) { onError(e, 'clavier'); } return; }
+    if (!typing && (ev.key === 'Enter' || ev.key === ' ') && Focus.i >= 0 && !Care.fade) { ev.preventDefault(); AUD.init(); try { if (Focus.activate()) return; } catch (e) { onError(e, 'clavier'); } }
     if (ev.key === 'Enter' || ev.key === ' ') { if (UI.screen === 'title') { ev.preventDefault(); AUD.init(); UI.enter(); } else if (Care.fade) { ev.preventDefault(); Care.skipFade(); } }
-    else if (ev.key === 'Escape') { if (UI.card) UI.card = null; else if (UI.comfort) UI.closeComfort(); else if (UI.bu) Backup.back(); else if (UI.settings) UI.settings = false; else if (UI.place) Deco.store(); else if (UI.photo) Photo.stop(); else if (UI.album) { if (UI.album.view >= 0) UI.album.view = -1; else UI.album = null; } else if (UI.modal()) UI.close(); else if (UI.screen === 'gallery') UI.screen = 'play'; }
+    else if (ev.key === 'Escape') { if (UI.card) UI.card = null; else if (UI.comfort) UI.closeComfort(); else if (UI.bu) Backup.back(); else if (UI.settings) { UI.settings = false; UI.fromMenu = false; } else if (UI.web) Ties.back(); else if (UI.plat) Plat.back(); else if (UI.place) Deco.store(); else if (UI.photo) Photo.stop(); else if (UI.album) { if (UI.album.view >= 0) UI.album.view = -1; else UI.album = null; } else if (UI.modal()) UI.close(); else if (UI.screen === 'gallery') UI.screen = 'play'; }
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { try { Save.flush(); } catch (e) { /* rien */ } }
@@ -7166,7 +8543,7 @@ const UI = {
 
   // pour les tests automatiques : avance le temps sans dessiner
   window.CLOS = {
-    Access: Access, FONT: FONT, G: G, GAME: GAME, UI: UI, Save: Save, AUD: AUD, FX: FX, BFLY: BFLY, Care: Care, Time: Time, Garden: Garden, Mail: Mail, Deco: Deco, Coin: Coin, Photo: Photo, Backup: Backup, Market: Market, Life: Life, Arrive: Arrive, Season: Season, Rare: Rare, ENT: { entSet: entSet, entGo: entGo, entStart: entStart, entEnter: entEnter, entFlags: entFlags, NUDGE: NUDGE, bowlDx: bowlDx, hasQ: hasQ, entInTunnel: entInTunnel }, DATA: { pigSprite: pigSprite, vetAdvice: vetAdvice, crossPig: crossPig, crossOdds: crossOdds, revealCarriers: revealCarriers, makePig: makePig, phenotype: phenotype, GENES: GENES, parentRec: parentRec }, Nurs: Nurs, Book: Book, Adopt: Adopt,
+    Weather: Weather, Access: Access, FONT: FONT, G: G, GAME: GAME, UI: UI, Save: Save, AUD: AUD, FX: FX, BFLY: BFLY, Care: Care, Time: Time, Garden: Garden, Mail: Mail, Deco: Deco, Coin: Coin, Photo: Photo, Backup: Backup, Market: Market, Life: Life, Weigh: Weigh, Arrive: Arrive, Season: Season, Rare: Rare, Ties: Ties, Hay: Hay, HAY: HAY, Plat: Plat, ENT: { entSet: entSet, entGo: entGo, entStart: entStart, entEnter: entEnter, entFlags: entFlags, NUDGE: NUDGE, bowlDx: bowlDx, hasQ: hasQ, entInTunnel: entInTunnel }, DATA: { pigSprite: pigSprite, vetAdvice: vetAdvice, crossPig: crossPig, crossOdds: crossOdds, revealCarriers: revealCarriers, makePig: makePig, phenotype: phenotype, GENES: GENES, parentRec: parentRec }, Nurs: Nurs, Book: Book, Adopt: Adopt,
     ptr: function (type, x, y) { // pointeur logique (tests) : mêmes chemins que les vrais événements
       if (type === 'down') { Care.press(x, y); UI.press(x, y); } else if (type === 'move') Care.move(x, y); else if (Care.release(x, y)) { UI.pressed = null; UI.down = false; } else UI.release(x, y);
     },

@@ -3779,11 +3779,11 @@ const PHASE_W = [
 // Réputation du refuge : les cœurs récoltés ne se dépensent pas, ils ouvrent des portes.
 const REP = [
   { at: 0,   name: 'Clos discret' },
-  { at: 30,   name: 'Clos accueillant' },
-  { at: 100,  name: 'Clos apprécié' },
-  { at: 250,  name: 'Clos réputé' },
-  { at: 600,  name: 'Clos adoré' },
-  { at: 1000, name: 'Clos légendaire' }
+  { at: 40,   name: 'Clos accueillant' },
+  { at: 140,  name: 'Clos apprécié' },
+  { at: 380,  name: 'Clos réputé' },
+  { at: 850,  name: 'Clos adoré' },
+  { at: 1700, name: 'Clos légendaire' }
 ];
 const repLevel = h => { let l = 0; for (let i = 0; i < REP.length; i++) if ((h | 0) >= REP[i].at) l = i; return l; };
 const plotCount = lv => (lv >= 2 ? 6 : 4);
@@ -3836,7 +3836,10 @@ const DECO = {
   massif:      { name: 'Massif',        price: 22, lv: 2, fw: 26, fh: 7,  block: true,  desc: 'Des fleurs bordées de pierres. On regarde, on ne mange pas.' },
   lampadaire:  { name: 'Lampadaire',    price: 30, lv: 3, fw: 6,  fh: 4,  block: true,  desc: 'Il s’allume le soir, tout en douceur.', glow: { r: 26, dy: 28 } },
   balancoire:  { name: 'Balançoire',    price: 44, lv: 3, fw: 28, fh: 6,  block: true,  desc: 'Les humains s’y balancent, les cochons regardent.' },
-  puits:       { name: 'Puits',         price: 56, lv: 4, fw: 18, fh: 8,  block: true,  desc: 'Un vieux puits de pierre, pour la décoration.' }
+  puits:       { name: 'Puits',         price: 56, lv: 4, fw: 18, fh: 8,  block: true,  desc: 'Un vieux puits de pierre, pour la décoration.' },
+  statue:      { name: 'Statue',        price: 90,  lv: 4, fw: 14, fh: 6,  block: true,  desc: 'Un cochon de pierre, très fier de lui.' },
+  serre:       { name: 'Serre',         price: 120, lv: 5, fw: 26, fh: 8,  block: true,  desc: 'Une petite serre, pleine de verdure.' },
+  pommier:     { name: 'Pommier',       price: 150, lv: 5, fw: 16, fh: 6,  block: true,  desc: 'Il donne de l’ombre, et quelques pommes.' }
 };
 const DECO_KEYS = Object.keys(DECO);
 
@@ -4092,7 +4095,7 @@ const MOOD_OF = {
   moulinet: 'jeu', tapis: 'jeu', tunnel: 'jeu', bonhomme: 'jeu',
   banc: 'repos', hamac: 'repos', cabanon: 'repos', parasol: 'repos', abri: 'repos',
   lanterne: 'lumiere', guirlande: 'lumiere', citrouille: 'lumiere',
-  meule: 'repos', boite: 'lumiere', tonneau: 'nature', brouette: 'jeu', massif: 'nature', lampadaire: 'lumiere', balancoire: 'jeu', puits: 'repos' // objets de la 2.6
+  meule: 'repos', boite: 'lumiere', tonneau: 'nature', brouette: 'jeu', massif: 'nature', lampadaire: 'lumiere', balancoire: 'jeu', puits: 'repos', statue: 'repos', serre: 'nature', pommier: 'nature' // objets de la 2.6 puis 3.9
 };
 Object.keys(MOOD_OF).forEach(k => { DECO[k].mood = MOOD_OF[k]; });
 const MOOD_OF_CHAR = { timide: 'repos', curieux: 'nature', gourmand: 'nature', calin: 'lumiere', sportif: 'jeu', bavard: 'lumiere' };
@@ -5593,6 +5596,23 @@ const DSP = (function () { // sprites cuits à la demande : { c: canvas, ox, oy 
       R(x, 1, 20, 20, 6, 4); E(x, 11, 26, 10, 2.4, 4); E(x, 11, 20, 10, 4.4, 3); E(x, 11, 20.4, 9, 3.6, 5); E(x, 11, 20.8, 7.4, 2.8, 13); E(x, 11, 21.2, 6.4, 2.2, 25);
       R(x, 2, 22, 18, 1, 3); R(x, 2, 24, 18, 1, 3); [4, 9, 14, 18].forEach(c => R(x, c, 22, 1, 2, 3)); [6, 12, 16].forEach(c => R(x, c, 24, 1, 2, 3));
       R(x, 1, 20, 1, 6, 5); R(x, 20, 20, 1, 6, 3);
+    }) }; },
+    statue() { return { ox: 8, oy: 23, c: bake(16, 24, x => { // cochon de pierre sur son socle
+      R(x, 1, 18, 14, 6, 4); R(x, 1, 18, 14, 1, 6); R(x, 1, 23, 14, 1, 14); R(x, 1, 18, 1, 6, 5); R(x, 14, 19, 1, 5, 14); R(x, 3, 17, 10, 1, 5);
+      E(x, 7, 11, 6, 4.4, 5); E(x, 7, 10.6, 5.4, 3.8, 6); E(x, 12, 9, 3.2, 2.8, 5); E(x, 12, 8.6, 2.6, 2.3, 6);
+      R(x, 4, 14, 2, 3, 4); R(x, 9, 14, 2, 3, 4); R(x, 13, 10, 2, 2, 4); P(x, 12, 8, 13); P(x, 10, 5, 4); P(x, 11, 5, 4); P(x, 2, 9, 4); P(x, 1, 8, 5);
+    }) }; },
+    serre() { return { ox: 14, oy: 20, c: bake(28, 21, x => { // petite serre vitrée pleine de verdure
+      R(x, 2, 8, 24, 12, 26); R(x, 3, 9, 22, 10, 7); for (let r = 0; r < 6; r++) { R(x, 2 + r * 2, 2 + r, 24 - r * 4, 1, 14); }
+      R(x, 5, 3, 18, 5, 26); R(x, 7, 2, 14, 1, 14); R(x, 2, 8, 24, 1, 15); R(x, 2, 19, 24, 2, 14); R(x, 2, 8, 1, 12, 14); R(x, 25, 8, 1, 12, 14); R(x, 13, 8, 2, 12, 14);
+      [[5, 14, 11], [8, 13, 10], [17, 14, 12], [20, 13, 11], [10, 15, 10], [22, 15, 10]].forEach(f => { E(x, f[0], f[1], 2.2, 2.4, f[2]); P(x, f[0], f[1] + 3, 14); });
+      P(x, 6, 12, 22); P(x, 18, 12, 28); P(x, 21, 11, 27); R(x, 4, 4, 2, 1, 7); R(x, 18, 10, 4, 1, 7);
+    }) }; },
+    pommier() { return { ox: 14, oy: 39, c: bake(28, 40, x => { // pommier : tronc et couronne feuillue, quelques pommes
+      R(x, 12, 20, 4, 18, 14); R(x, 12, 20, 1, 18, 15); R(x, 15, 20, 1, 18, 13); R(x, 9, 37, 10, 2, 14); L(x, 12, 24, 7, 17, 14); L(x, 15, 24, 21, 16, 14);
+      E(x, 14, 12, 13, 10, 11); E(x, 9, 9, 8, 7, 10); E(x, 19, 9, 8, 7, 10); E(x, 14, 7, 9, 6, 31); E(x, 14, 10, 11, 7, 10); E(x, 11, 6, 5, 3, 31);
+      for (let i = 0; i < 18; i++) P(x, 3 + ((i * 7) % 22), 3 + ((i * 5) % 16), i % 2 ? 12 : 11);
+      [[7, 12], [12, 15], [19, 11], [22, 15], [15, 6], [10, 8]].forEach(f => { P(x, f[0], f[1], 21); P(x, f[0] + 1, f[1], 21); P(x, f[0], f[1] + 1, 19); P(x, f[0] + 1, f[1], 22); });
     }) }; },
     fontaine(f) { return { ox: 11, oy: 19, c: bake(22, 20, x => {
       E(x, 11, 15, 10.8, 4.6, 3); E(x, 11, 14.6, 10, 4, 5); E(x, 11, 15.2, 8.6, 3.2, 25); E(x, 11, 14.8, 7.6, 2.6, 26);

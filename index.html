@@ -612,6 +612,9 @@ function hiddenAllele(rng, g, exprKey) {
   return wpick(rng, tab);
 }
 let _pigCounter = 0;
+/* le sexe : « m » ou « f », tiré de la graine du cochon (aucun tirage de plus) ; les anciennes sauvegardes en reçoivent un au chargement */
+const SEX_N = { m: 'Mâle', f: 'Femelle' };
+const pigSex = p => (p.sx === 'm' || p.sx === 'f') ? p.sx : ((hash32(String(p.id)) & 1) ? 'f' : 'm');
 function makePig(rng, want, usedNames) {
   want = want || {};
   const pig = { id: 'p' + Date.now().toString(36) + (++_pigCounter), seed: (Math.floor(rng() * 4294967295) >>> 0) || 1, genes: {}, age: 'adulte', born: 0 };
@@ -620,6 +623,7 @@ function makePig(rng, want, usedNames) {
     const e = want[g] || wpick(rng, def.w);
     pig.genes[g] = [e, hiddenAllele(rng, g, e)];
   }
+  pig.sx = ((pig.seed >>> 3) & 1) ? 'f' : 'm';
   const pool = NAMES.filter(n => !(usedNames && usedNames.indexOf(n) >= 0));
   pig.name = want.name || pick(rng, pool.length ? pool : NAMES);
   pig.quirks = shuffle(rng, QUIRK_LIVE).slice(0, 2); pig.known = [];
@@ -635,6 +639,7 @@ function makeStarters(rng) {
   const car = shuffle(rng, GENES.caractere.keys);
   const a = makePig(rng, { couleur: cols[0], motif: mot[0], poil: poils[0], caractere: car[0] }, []);
   const b = makePig(rng, { couleur: cols[1], motif: mot[1], poil: poils[1], caractere: car[1] }, [a.name]);
+  b.sx = a.sx === 'm' ? 'f' : 'm'; /* un mâle et une femelle au départ */
   a.born = -Math.floor(12 + rng() * 10); b.born = -Math.floor(12 + rng() * 10);
   return [a, b];
 }
@@ -664,6 +669,7 @@ function crossPig(rng, A, B, day, usedNames) {
     const x = A.genes[g][rng() < 0.5 ? 0 : 1], y = B.genes[g][rng() < 0.5 ? 0 : 1], dom = GENES[g].dom;
     pig.genes[g] = dom[x] >= dom[y] ? [x, y] : [y, x];
   }
+  pig.sx = ((pig.seed >>> 3) & 1) ? 'f' : 'm';
   const pool = NAMES.filter(n => !(usedNames && usedNames.indexOf(n) >= 0));
   pig.name = pick(rng, pool.length ? pool : NAMES);
   const qp = shuffle(rng, A.quirks.concat(B.quirks).filter(k => QUIRK_LIVE.indexOf(k) >= 0)), qs = [];
@@ -2684,6 +2690,7 @@ function sanitizePig(p) {
     par: sanitizePar(p.par), kh: sanitizeKh(p.kh), nn: p.nn === true, bk: p.bk === true,
     ss: { p: clamp((p.ss && p.ss.p) | 0, 0, 9999), c: clamp((p.ss && p.ss.c) | 0, 0, 9999), b: clamp((p.ss && p.ss.b) | 0, 0, 9999) }
   };
+  if (p.sx === 'm' || p.sx === 'f') q.sx = p.sx;
   if (typeof p.mut === 'string' && MUT[p.mut]) q.mut = p.mut;
   if (Array.isArray(p.wt)) { const w = p.wt.filter(r => Array.isArray(r) && (r[0] | 0) >= 0 && (r[1] | 0) >= 20 && (r[1] | 0) <= 9999).map(r => [clamp(r[0] | 0, 0, 999999), clamp(r[1] | 0, 20, 9999)]).slice(-14); if (w.length) q.wt = w; } // pesées : [jour, grammes]
   if ((p.wm | 0) > 0) q.wm = clamp(p.wm | 0, 0, 15); // étapes de pesée déjà fêtées
@@ -2890,6 +2897,9 @@ function sanitizeState(o) {
   const nu = sanitizeNursery(o.nursery, st.day);
   if (nu && !nu.pigs.some(p => seen[p.id])) st.nursery = nu;
   if (!st.pigs.length && !st.nursery) return null;
+  { /* anciennes parties : chacun reçoit son sexe, en alternant pour qu'il y ait toujours un mâle et une femelle */
+    const all = st.pigs.concat(st.nursery ? st.nursery.pigs : []), have = all.filter(p => p.sx === 'm' || p.sx === 'f').map(p => p.sx); let nx = have.length ? (have.filter(s => s === 'm').length > have.filter(s => s === 'f').length ? 'f' : 'm') : (hash32(String(st.seed)) & 1 ? 'f' : 'm');
+    for (const p of all) if (p.sx !== 'm' && p.sx !== 'f') { p.sx = nx; nx = nx === 'm' ? 'f' : 'm'; } }
   if ((o.v | 0) < 4) { // anciennes parties : tous les cochons sont adultes, mais pas tous du même jour (personne ne devient sage d'un coup)
     for (const p of st.pigs) { p.born = st.day - (10 + hash32(p.id) % 14); p.age = ageForDays(st.day - p.born); }
   }
@@ -2910,7 +2920,7 @@ function sanitizeState(o) {
   { const k = o.deck; if (k && typeof k === 'object') { // les cartes de cochons (champ facultatif)
     const own = {}; if (k.o && typeof k.o === 'object') DK_KEYS.forEach(c => { const n = Math.min(DK_MAXN, Math.floor(+k.o[c]) || 0); if (n > 0) own[c] = n; });
     const eq = []; (Array.isArray(k.e) ? k.e : []).forEach(c => { if (typeof c === 'string' && own[c] && eq.indexOf(c) < 0 && eq.length < DK_SLOTS && !(DK_BY[c].fx !== 'lien' && eq.some(e => DK_BY[e].fx === DK_BY[c].fx))) eq.push(c); });
-    const v = { o: own, p: clamp(Math.floor(+k.p) || 0, 0, 99), e: eq, m: clamp(Math.floor(+k.m) || 0, 0, 99999), s: clamp(Math.floor(+k.s) || 0, 0, 99), t: clamp(Math.floor(+k.t) || 0, 0, 99999), g: (Math.floor(+k.g) || 0) & ((1 << DK_MILES.length) - 1) };
+    const v = { o: own, p: clamp(Math.floor(+k.p) || 0, 0, 99), e: eq, m: clamp(Math.floor(+k.m) || 0, 0, 99999), s: clamp(Math.floor(+k.s) || 0, 0, 99), l: clamp(Math.floor(+k.l) || 0, 0, 99), t: clamp(Math.floor(+k.t) || 0, 0, 99999), g: (Math.floor(+k.g) || 0) & ((1 << DK_MILES.length) - 1) };
     if (Object.keys(own).length || v.p || v.m || v.t) st.deck = v; } }
   if (o.bd && +o.bd.d > 0 && Array.isArray(o.bd.i)) { const ids = o.bd.i.map(String).filter(id => st.pigs.some(p => p.id === id)).slice(0, 8); if (ids.length) st.bd = { d: Math.min(99999, o.bd.d | 0), i: ids }; } // anniversaires du jour : qui porte le bonnet
   { const jr = (Array.isArray(o.jr) ? o.jr : []).filter(e => e && typeof e.t === 'string' && e.t.trim() && +e.d > 0).slice(-JOURNAL_MAX).map(e => ({ d: Math.min(99999, Math.floor(+e.d)), k: JOURNAL_KINDS.indexOf(e.k) >= 0 ? e.k : 'prem', t: e.t.slice(0, 110) })); if (jr.length) st.jr = jr; } // journal du refuge (facultatif)
@@ -5110,11 +5120,13 @@ const Coin = {
    Dans la sauvegarde : un champ facultatif deck { o: cartes possédées (clé : nombre), p: paquets en attente, e: cartes portées, m: matins terminés,
    s: paquets depuis la dernière carte très rare, t: paquets ouverts, g: jalons de collection déjà fêtés }. */
 const DK_RAR = [
-  { k: 'c', n: 'Commune',   w: 66, ref: 1, fr: 17, pip: 16 },
-  { k: 'r', n: 'Rare',      w: 28, ref: 2, fr: 25, pip: 25 },
-  { k: 't', n: 'Très rare', w: 6,  ref: 4, fr: 27, pip: 27 }
+  { k: 'c', n: 'Commune',   w: 64.5, ref: 1, fr: 17, pip: 16, tx: 14 },
+  { k: 'r', n: 'Rare',      w: 28,   ref: 2, fr: 25, pip: 25, tx: 30 },
+  { k: 't', n: 'Très rare', w: 6,    ref: 4, fr: 27, pip: 27, tx: 20 },
+  { k: 'l', n: 'Légendaire', w: 1.5, ref: 8, fr: 28, pip: 28, tx: 28 } /* purement décorative : même geste du matin que les autres cartes */
 ];
-const DK_SLOTS = 3, DK_PACK = 3, DK_PRICE = 12, DK_FREE = 3, DK_PITY = 12, DK_MAXN = 99, DK_PAGE = 12, DK_MILES = [10, 20, 30, 40, 50, 60];
+const DK_PITY_L = 40; /* au plus un paquet sur quarante sans carte légendaire */
+const DK_SLOTS = 3, DK_PACK = 3, DK_PRICE = 12, DK_FREE = 3, DK_PITY = 12, DK_MAXN = 99, DK_PAGE = 12, DK_MILES = [10, 20, 30, 40, 50, 60, 65];
 const DK_FX = {
   lien:   { n: 'Lien',   t: g => 'Chaque matin, un peu de lien en plus pour les cochons ' + g + '.' },
   trefle: { n: 'Trèfle', t: () => 'Chaque matin, un trèfle de plus.' },
@@ -5141,6 +5153,7 @@ const DK_CARDS = (function () {
   DK_DECO.forEach(d => L.push({ k: 'de.' + d[0], kind: 'Objet', n: DECO[d[0]].name, r: d[1], fx: 'coeur', v: d[0], fl: DECO[d[0]].desc, art: 'deco' }));
   Object.keys(SEASON_INFO).forEach(s => L.push({ k: 'sa.' + s, kind: 'Saison', n: SEASON_INFO[s].name, r: 1, fx: 'trefle', v: s, art: 'saison' }));
   L.push({ k: 'tr.or', kind: 'Trésor', n: 'Trèfle d’or', r: 2, fx: 'trefle', v: 'or', fl: 'Un trèfle à quatre feuilles, doré comme un matin d’été.', art: 'or' });
+  [['aurore', 'Cochon d’aurore', 'Le ciel rosit, et il est déjà levé.'], ['lune', 'Cochon de lune', 'Il veille sous la lune, tout doucement.'], ['arcenciel', 'Cochon arc-en-ciel', 'Il est né juste après la pluie.'], ['veillee', 'Cochon de veillée', 'Le coin du feu, c’est sa place.'], ['dore', 'Cochon doré', 'Un pelage de blé mûr, un matin d’été.']].forEach(a => L.push({ k: 'lg.' + a[0], kind: 'Portrait', n: a[1], r: 3, fx: 'coeur', v: a[0], fl: a[2], art: 'legende' }));
   return L;
 })();
 const DK_BY = {}; DK_CARDS.forEach(c => { DK_BY[c.k] = c; });
@@ -5157,7 +5170,7 @@ const Deck = {
   worn() { const d = this.raw(); return d ? d.e.filter(k => DK_BY[k]) : []; },
   fxText(c) { return DK_FX[c.fx].t(c.who || ''); },
   // ---------- tirage ----------
-  roll(rng) { const x = rng() * 100; return x < DK_RAR[2].w ? 2 : x < DK_RAR[2].w + DK_RAR[1].w ? 1 : 0; },
+  roll(rng) { const x = rng() * 100, l = DK_RAR[3].w, t = l + DK_RAR[2].w; return x < l ? 3 : x < t ? 2 : x < t + DK_RAR[1].w ? 1 : 0; },
   pickCard(rng, r) { // une carte de cette rareté ; une fois sur deux, on la choisit parmi celles qui manquent (jamais d'obligation)
     const d = this.S(); let pool = DK_CARDS.filter(c => c.r === r); const miss = pool.filter(c => !(d.o[c.k] > 0));
     if (miss.length && rng() < 0.5) pool = miss;
@@ -5167,9 +5180,10 @@ const Deck = {
     const st = GAME.state, d = this.S(); if ((d.p | 0) < 1) return null; rng = rng || this.rng || Math.random;
     d.p--; d.t = (d.t | 0) + 1;
     const rs = []; for (let i = 0; i < DK_PACK; i++) rs.push(this.roll(rng));
-    if ((d.s | 0) >= DK_PITY && rs.indexOf(2) < 0) rs[0] = 2;               // toutes les douze ouvertures au plus, une carte très rare
+    if ((d.l | 0) >= DK_PITY_L && rs.indexOf(3) < 0) rs[0] = 3;               // toutes les quarante ouvertures au plus, une carte légendaire
+    if ((d.s | 0) >= DK_PITY && rs.indexOf(2) < 0 && rs.indexOf(3) < 0) rs[0] = 2;               // toutes les douze ouvertures au plus, une carte très rare
     if (d.t === 1 && Math.max.apply(null, rs) < 1) rs[0] = 1;                  // le premier paquet contient une carte rare
-    d.s = rs.indexOf(2) >= 0 ? 0 : (d.s | 0) + 1;
+    d.s = rs.some(r => r >= 2) ? 0 : (d.s | 0) + 1; d.l = rs.indexOf(3) >= 0 ? 0 : (d.l | 0) + 1;
     rs.sort((a, b) => a - b);
     const out = rs.map(r => {
       const c = this.pickCard(rng, r), had = d.o[c.k] | 0, ref = had ? DK_RAR[c.r].ref : 0;
@@ -5242,6 +5256,7 @@ const Deck = {
       case 'deco': { const s = DSP.get(c.v, 0, false), w = s.c.width, h = s.c.height; E(x, 16, 26, Math.min(14, (w >> 1) + 2), 2, 9); x.drawImage(s.c, (32 - w) >> 1, Math.max(0, 27 - h)); break; }
       case 'saison': this.season(x, c.v); break;
       case 'or': this.clover(x); break;
+      case 'legende': this.legend(x, c.v, pig); break;
     }
   },
   badge(x, g) { // la petite marque de chaque série de traits : trois pastilles de couleur, un damier, une vague de poil
@@ -5258,6 +5273,14 @@ const Deck = {
     else if (v === 'calin') icon(x, 'heart', 23, 3, 28);
     else if (v === 'sportif') icon(x, 'bolt', 24, 3, 27);
     else if (v === 'bavard') FONT.draw(x, '!', 25, 2, 19, 1);
+  },
+  legend(x, v, pig) { // cinq scènes de légende : le ciel d'abord, puis le cochon devant
+    const sky = (a, b, h) => { R(x, 0, 0, 32, 30, a); for (let y = 0; y < h; y++) for (let i = 0; i < 32; i++) if (bayer(i, y) < (y / h) * 0.9) P(x, i, y, b); };
+    if (v === 'aurore') { sky(26, 24, 22); E(x, 16, 24, 11, 8, 29); E(x, 16, 24, 8, 6, 27); for (let k = -3; k <= 3; k++) { P(x, 16 + k * 4, 12 - Math.abs(k), 29); } pig(['creme', 'uni', 'court', 'curieux']); }
+    else if (v === 'lune') { R(x, 0, 0, 32, 30, 1); for (let y = 0; y < 24; y++) for (let i = 0; i < 32; i++) if (bayer(i, y) < (y / 24) * 0.45) P(x, i, y, 2); E(x, 24, 7, 5, 5, 29); E(x, 26, 6, 4, 4, 1); [[4, 4], [10, 9], [18, 3], [28, 15], [6, 16], [14, 6]].forEach(p => { P(x, p[0], p[1], 7); P(x, p[0] + 1, p[1], 4); }); pig(['lilas', 'uni', 'court', 'timide']); }
+    else if (v === 'arcenciel') { R(x, 0, 0, 32, 30, 26); [[19, 25], [28, 27], [31, 12], [29, 25], [16, 25]].forEach((c, i) => { const col = c[0]; for (let a = 0; a <= 36; a++) { const t = Math.PI * (1 - a / 36), px = Math.round(16 + Math.cos(t) * (17 - i * 2)), py = Math.round(24 - Math.sin(t) * (17 - i * 2)); R(x, px, py, 2, 2, col); } }); pig(['roux', 'bicolore', 'court', 'sportif']); }
+    else if (v === 'veillee') { R(x, 0, 0, 32, 30, 24); R(x, 0, 0, 32, 3, 13); for (let i = 0; i < 32; i += 4) R(x, i, 3, 2, 16, 23); R(x, 0, 19, 32, 1, 15); R(x, 0, 20, 32, 10, 17); R(x, 0, 20, 32, 1, 16); R(x, 17, 6, 14, 16, 4); R(x, 20, 12, 8, 10, 0); R(x, 22, 17, 4, 5, 21); R(x, 23, 14, 2, 6, 20); P(x, 24, 13, 27); E(x, 12, 26, 11, 2, 22); pig(['chocolat', 'uni', 'peruvien', 'calin']); }
+    else { R(x, 0, 0, 32, 30, 29); for (let y = 0; y < 30; y++) for (let i = 0; i < 32; i++) if (bayer(i, y) < 0.18) P(x, i, y, 27); E(x, 16, 28, 18, 5, 16); for (let k = 0; k < 7; k++) { R(x, 2 + k * 5, 18 + (k & 1) * 2, 1, 7, 10); P(x, 2 + k * 5, 17 + (k & 1) * 2, 27); } pig(['roux', 'uni', 'abyssin', 'gourmand']); }
   },
   clover(x) { // le trèfle d'or : quatre feuilles rondes
     R(x, 0, 0, 32, 30, 29); R(x, 0, 25, 32, 5, 12); R(x, 0, 25, 32, 1, 11);
@@ -5284,14 +5307,14 @@ const Deck = {
     const cx = x + (w >> 1), cy = y + ((h - 10) >> 1); R(ctx, cx - 5, cy - 5, 11, 11, 29); R(ctx, cx - 4, cy - 4, 9, 9, 19); icon(ctx, 'clover', cx - 3, cy - 3, 27);
     if (pips != null) this.pips(ctx, pips, x + 3, y + h - 7, 22);
   },
-  pips(ctx, r, x, y, bg) { for (let i = 0; i <= r; i++) { R(ctx, x + i * 5, y, 4, 4, 13); R(ctx, x + i * 5 + 1, y + 1, 2, 2, DK_RAR[r].pip); } },
+  pips(ctx, r, x, y, bg) { for (let i = 0; i <= Math.min(r, 2); i++) { R(ctx, x + i * 5, y, 4, 4, 13); R(ctx, x + i * 5 + 1, y + 1, 2, 2, DK_RAR[r].pip); } if (r === 3) { R(ctx, x + 16, y + 1, 3, 1, 13); R(ctx, x + 17, y, 1, 3, 13); P(ctx, x + 17, y + 1, 29); } /* la légende : une petite étoile après les trois pastilles */ },
   face(ctx, c, x, y, w, h, o) { // une carte retournée : cadre de sa rareté, image, et selon la place, son nom et ses petites marques
     o = o || {}; const r = DK_RAR[c.r], z = o.z || 1, aw = 32 * z, ah = 30 * z;
-    R(ctx, x, y, w, h, o.eq ? 28 : 13); R(ctx, x + 1, y + 1, w - 2, h - 2, r.fr); R(ctx, x + 2, y + 2, w - 4, h - 4, 6);
+    R(ctx, x, y, w, h, o.eq ? 28 : 13); R(ctx, x + 1, y + 1, w - 2, h - 2, c.r === 3 && !Access.calm ? [27, 28, 30, 31][((UI.t * 2) | 0) & 3] : r.fr); R(ctx, x + 2, y + 2, w - 4, h - 4, 6);
     const ax = x + ((w - aw) >> 1), ay = y + 2;
     if (z === 1) ctx.drawImage(this.art(c.k), ax, ay); else ctx.drawImage(this.art(c.k), 0, 0, 32, 30, ax, ay, aw, ah);
     R(ctx, ax - 1, ay - 1, aw + 2, 1, 13); R(ctx, ax - 1, ay + ah, aw + 2, 1, 13); R(ctx, ax - 1, ay - 1, 1, ah + 2, 13); R(ctx, ax + aw, ay - 1, 1, ah + 2, 13);
-    if (c.r === 2 && o.shine !== false) { const k = ((UI.t * 0.55 + (o.i | 0) * 0.37) % 1); if (k < 0.16) { const sx = ax + 3 + Math.floor(k / 0.16 * (aw - 8)), sy = ay + 3 + ((o.i | 0) * 7 % 9); P(ctx, sx, sy, 7); P(ctx, sx - 1, sy, 29); P(ctx, sx + 1, sy, 29); P(ctx, sx, sy - 1, 29); P(ctx, sx, sy + 1, 29); } }
+    if (c.r >= 2 && o.shine !== false) { const k = ((UI.t * (c.r === 3 ? 1.1 : 0.55) + (o.i | 0) * 0.37) % 1); if (k < 0.16 * (c.r === 3 ? 2 : 1)) { const sx = ax + 3 + Math.floor(k / 0.16 * (aw - 8)), sy = ay + 3 + ((o.i | 0) * 7 % 9); P(ctx, sx, sy, 7); P(ctx, sx - 1, sy, 29); P(ctx, sx + 1, sy, 29); P(ctx, sx, sy - 1, 29); P(ctx, sx, sy + 1, 29); } }
     return { ay: ay + ah + 2 };
   },
   tag(ctx, c, x, y, w, h, n, eq) { // la petite bande du bas d'une carte de l'album : rareté, exemplaires, carte portée
@@ -5316,7 +5339,7 @@ const Deck = {
       case 'dk-eq': { const k = a.sel; if (!k) break; if (d.e.indexOf(k) >= 0) { this.unequip(k); AUD.back(); } else { const m = this.equip(k); if (m) { this.say(m); AUD.deny(); } else AUD.chime(); } break; }
       case 'dk-pack': case 'dk-open': { if (a.op) break; const r = this.openPack(); if (r) { this.start(r); AUD.pop(); } else { this.say('Pas de paquet pour le moment.'); AUD.deny(); } break; }
       case 'dk-buy': { if (a.op) break; const m = this.buy(); if (m) { this.say(m); AUD.deny(); break; } AUD.buy(); const r = this.openPack(); if (r) this.start(r); break; }
-      case 'dk-flip': { const o = a.op; if (!o) break; const i = h.data | 0; if (o.rev[i] < 0) { o.rev[i] = UI.t; const x = o.cards[i], c = DK_BY[x.k]; if (c.r === 2) AUD.fanfare(); else if (c.r === 1 || x.fresh) AUD.chime(); else AUD.tink(i + 2); } break; }
+      case 'dk-flip': { const o = a.op; if (!o) break; const i = h.data | 0; if (o.rev[i] < 0) { o.rev[i] = UI.t; const x = o.cards[i], c = DK_BY[x.k]; if (c.r >= 2) AUD.fanfare(); else if (c.r === 1 || x.fresh) AUD.chime(); else AUD.tink(i + 2); } break; }
       case 'dk-all': { const o = a.op; if (!o) break; o.cards.forEach((x, i) => { if (o.rev[i] < 0) o.rev[i] = UI.t; }); AUD.chime(); break; }
       case 'dk-done': a.op = null; AUD.back(); break;
     }
@@ -5368,7 +5391,7 @@ const Deck = {
     const h = 8 + 12 + 11 + 3 + 74 + 5 + 11 + 4 + fx.length * 10 + (fl.length ? 4 + fl.length * 10 : 0) + 8 + 18 + 12, py = clamp(Math.round((BAR_Y - h) / 2), 4, 60);
     UI.reg('dk-dpanel', px, py, pw, h); R(ctx, px - 1, py - 1, pw + 2, h + 2, 13); panel(ctx, px, py, pw, h);
     let y = py + 8; ctext(ctx, n > 0 ? fitText(c.n, 136) : 'Carte inconnue', mid, y, 13); y += 12; R(ctx, px + 22, y - 1, pw - 44, 1, 17); y += 2;
-    ctext(ctx, r.n + ' · ' + c.kind, mid, y, c.r === 2 ? 20 : c.r === 1 ? 30 : 14); y += 12 + 2;
+    ctext(ctx, r.n + ' · ' + c.kind, mid, y, DK_RAR[c.r].tx); y += 12 + 2;
     const bx = mid - 35;
     if (n > 0) { this.face(ctx, c, bx, y, 70, 74, { z: 2, eq: eq, i: 1 }); this.tag(ctx, c, bx, y, 70, 74, n, eq); } else this.dos(ctx, bx, y, 70, 74, c.r);
     y += 74 + 5;
@@ -5396,7 +5419,7 @@ const Deck = {
       if (k < 1) { const f = Math.abs(1 - 2 * k), ww = Math.max(2, Math.round(cw * f)), xx = cx + ((cw - ww) >> 1); R(ctx, xx, cy, ww, ch, 13); R(ctx, xx + 1, cy + 1, Math.max(0, ww - 2), ch - 2, k < 0.5 ? 19 : 6); return; }
       this.face(ctx, c, cx, cy, cw, ch, { i: i }); this.pips(ctx, c.r, cx + 4, cy + ch - 8);
       const nl = FONT.wrap(c.n, 100).slice(0, 2); nl.forEach((l, j) => FONT.draw(ctx, fitText(l, 100), tx, cy + 3 + j * 10, 13, 1));
-      const ry = cy + 3 + nl.length * 10 + 1; FONT.draw(ctx, DK_RAR[c.r].n + ' · ' + c.kind, tx, ry, c.r === 2 ? 20 : c.r === 1 ? 30 : 14, 1);
+      const ry = cy + 3 + nl.length * 10 + 1; FONT.draw(ctx, DK_RAR[c.r].n + ' · ' + c.kind, tx, ry, DK_RAR[c.r].tx, 1);
       if (x.fresh) FONT.draw(ctx, 'Nouvelle !', tx, ry + 10, 28, 1);
       else { const q = 'Doublon : +' + x.ref; FONT.draw(ctx, q, tx, ry + 10, 14, 1); icon(ctx, 'clover', tx + FONT.width(q) + 3, ry + 10, 27); }
     });
@@ -6785,6 +6808,7 @@ const Life = {
   room(st) { return this.cap(st) - this.count(st); },
   unlocked(st) { return (st.repLv | 0) >= NURSERY_LV; },
   adults(st) { return st.pigs.filter(p => p.age === 'adulte'); },
+  mixed(list) { return list.some(p => pigSex(p) === 'm') && list.some(p => pigSex(p) === 'f'); },
   seniors(st) { return st.pigs.filter(p => p.age === 'senior'); },
   total(st) { return st.pigs.length + (st.nursery ? 2 : 0); },
   nameless(st) { return st.pigs.filter(p => p.nn); },
@@ -6798,6 +6822,7 @@ const Life = {
     if (st.nursery) return { ok: false, why: 'La chambre est déjà occupée.' };
     if (this.nameless(st).length) return { ok: false, why: 'Donnez d’abord un nom aux petits.' };
     if (this.adults(st).length < 2) return { ok: false, why: 'Il faut deux cochons adultes.' };
+    if (!this.mixed(this.adults(st))) return { ok: false, why: 'Il faut un mâle et une femelle adultes. Un nouvel arrivant peut compléter le refuge.' };
     if (this.room(st) < 0) return { ok: false, why: 'Le refuge est complet : confiez quelques cochons à des familles.' };
     return { ok: true, why: '' };
   },
@@ -6861,6 +6886,7 @@ const Life = {
       const c = makePig(rng, {}, used); pig = c;
       if (!(st.book && st.book[pelageKey(c)])) break;
     }
+    { const have = st.pigs.map(pigSex); if (have.indexOf('m') < 0) pig.sx = 'm'; else if (have.indexOf('f') < 0) pig.sx = 'f'; } /* le refuge n'a jamais qu'un seul sexe : l'arrivant complète */
     pig.born = st.day - 5 - Math.floor(rng() * 15); pig.age = ageForDays(st.day - pig.born);
     Rare.rollLegend(st, pig);
     st.pigs.push(pig); st.arrLast = st.day; this.changed = true;
@@ -7368,13 +7394,13 @@ const Nurs = {
       case 'nu-pick': if (Life.canPair(st).ok) { n.mode = 'pick'; n.sel = []; AUD.pop(); } break;
       case 'nu-back': n.mode = n.mode === 'vet' ? 'pick' : 'home'; AUD.back(); break;
       case 'nu-sel': {
-        const id = h.data, i = n.sel.indexOf(id);
-        if (i >= 0) n.sel.splice(i, 1); else { if (n.sel.length >= 2) n.sel.shift(); n.sel.push(id); }
+        const id = h.data, i = n.sel.indexOf(id), q = st.pigs.find(z => z.id === id), f0 = n.sel.length === 1 ? st.pigs.find(z => z.id === n.sel[0]) : null;
+        if (i >= 0) n.sel.splice(i, 1); else if (f0 && q && pigSex(f0) === pigSex(q)) n.sel = [id]; /* un couple, c'est un mâle et une femelle : on change de premier choix */ else { if (n.sel.length >= 2) n.sel.shift(); n.sel.push(id); }
         AUD.pop(); break;
       }
       case 'nu-vet': if (n.sel.length === 2) { n.mode = 'vet'; AUD.pop(); } break;
       case 'nu-go': {
-        const A = st.pigs.find(p => p.id === n.sel[0]), B = st.pigs.find(p => p.id === n.sel[1]); if (!A || !B || !Life.canPair(st).ok) { UI.nurs = null; break; }
+        const A = st.pigs.find(p => p.id === n.sel[0]), B = st.pigs.find(p => p.id === n.sel[1]); if (!A || !B || !Life.canPair(st).ok || pigSex(A) === pigSex(B)) { UI.nurs = null; break; }
         Life.pair(st, A, B); UI.nurs = null; AUD.chime();
         UI.toast('Chambre des petits', A.name + ' et ' + B.name + ' s’installent. Les petits arrivent après ' + NURSERY_DAYS + ' nuits.', 'nurs');
         break;
@@ -7416,13 +7442,14 @@ const Nurs = {
     UI.reg('nu-panel', px, py, pw, h); panel(ctx, px, py, pw, h);
     ctext(ctx, 'Qui forme le couple ?', px + (pw >> 1), py + 8, 13); R(ctx, px + 22, py + 19, pw - 44, 1, 17);
     // un petit cœur sur ceux qui s'entendent déjà bien avec le premier choisi (copains ou mieux, jamais de la même famille) : pure lecture, rien ne change au jeu
-    const first = n.sel.length === 1 ? ad.find(q => q.id === n.sel[0]) : null, friend = q => !!first && q !== first && !Ties.kin(first, q) && Ties.level(first, q) >= 3, anyFriend = ad.some(friend);
-    ctext(ctx, n.sel.length === 2 ? 'Parfait, on continue.' : anyFriend ? 'Cœur : ils s’entendent bien.' : first ? 'Touchez un autre adulte.' : 'Touchez deux adultes.', px + (pw >> 1), py + 25, 14);
+    const first = n.sel.length === 1 ? ad.find(q => q.id === n.sel[0]) : null, friend = q => !!first && q !== first && pigSex(q) !== pigSex(first) && !Ties.kin(first, q) && Ties.level(first, q) >= 3, anyFriend = ad.some(friend);
+    ctext(ctx, n.sel.length === 2 ? 'Parfait, on continue.' : first ? (anyFriend ? 'Cœur : ils s’entendent bien.' : pigSex(first) === 'm' ? 'Touchez une femelle.' : 'Touchez un mâle.') : 'Un mâle et une femelle.', px + (pw >> 1), py + 25, 14);
     ad.forEach((p, i) => {
       const col = i & 1, row = i >> 1, x = px + 8 + col * 73, y = py + 42 + row * (th + 2), on = n.sel.indexOf(p.id) >= 0, pr = UI.isPressed('nu-sel', p.id);
       R(ctx, x, y, 71, th, on ? 28 : 13); R(ctx, x + 1, y + 1, 69, th - 2, pr ? 17 : on ? 24 : 29);
       miniPig(ctx, p, x + 35, y + 24, 1, 'stand');
-      const nm = fitText(p.name, 65); FONT.draw(ctx, nm, x + ((71 - FONT.width(nm)) >> 1), y + th - 10, 13, 1);
+      const nm = fitText(p.name, 54), sx = pigSex(p), same = !!first && p !== first && pigSex(first) === sx; FONT.draw(ctx, nm, x + 3 + ((56 - FONT.width(nm)) >> 1), y + th - 10, same ? 14 : 13, 1);
+      R(ctx, x + 71 - 10, y + th - 11, 8, 9, sx === 'm' ? 25 : 22); FONT.draw(ctx, sx === 'm' ? 'M' : 'F', x + 71 - 8, y + th - 10, 13, 1); /* M bleu, F rose */
       if (on) S(ctx, FXS.heart, x + 3, y + 3, { '#': 28 });
       else if (friend(p)) S(ctx, FXS.heart, x + 71 - 8, y + 3, { '#': 19 });
       UI.reg('nu-sel', x, y, 71, th, p.id);
@@ -10290,7 +10317,7 @@ const UI = {
     rows.push({ h: 18, f: y => FONT.draw(ctx, nm, px + ((pw - FONT.width(nm, sc)) >> 1), y + (sc === 2 ? 0 : 4), 13, sc) });
     if (mutN && FONT.width(pel + ' · ' + mutN) <= 146) rows.push({ h: 10, f: y => ctext(ctx, pel + ' · ' + mutN, cx, y, 19) });
     else { rows.push({ h: 10, f: y => ctext(ctx, fitText(pel, 146), cx, y, 19) }); if (mutN) rows.push({ h: 10, f: y => ctext(ctx, mutN, cx, y, 19) }); }
-    rows.push({ h: 10, f: y => ctext(ctx, fitText(poilLabel(pig) + (pig.age && pig.age !== 'adulte' ? ' · ' + AGE_LABEL[pig.age].toLowerCase() : ''), 146), cx, y, 14) });
+    rows.push({ h: 10, f: y => ctext(ctx, fitText(poilLabel(pig) + ' · ' + SEX_N[pigSex(pig)] + (pig.age && pig.age !== 'adulte' ? ' · ' + AGE_LABEL[pig.age].toLowerCase() : ''), 146), cx, y, 14) });
     rows.push({ h: 10, f: y => ctext(ctx, 'Caractère : ' + GENES.caractere.label[ph.caractere], cx, y, 13) });
     if (!pv) rows.push({ h: 10, f: y => {
       const lv = BOND_STEPS.filter(s => (pig.bond | 0) >= s).length, lw = FONT.width('Confiance'), x0 = px + ((pw - (lw + 6 + 40)) >> 1);
@@ -10387,7 +10414,7 @@ const UI = {
     }
     FONT.draw(ctx, sv.ok ? 'Enregistré à ' + clockStr(sv.ok) : 'Pas encore enregistré', px + 12, y, 14, 1); y += 17;
     this.btn(ctx, 'reset', px + 12, y, pw - 24, 18, this.resetArm > 0 ? 'Sûr ? Toucher encore' : 'Nouvelle partie', 'set'); y += 26;
-    ctext(ctx, 'Version 3.6', px + (pw >> 1), y, 14); y += 16;
+    ctext(ctx, 'Version 3.8', px + (pw >> 1), y, 14); y += 16;
     this.btn(ctx, 'settings-close', px + (pw >> 1) - 30, y, 60, 18, 'Fermer', 'set');
   }
 };

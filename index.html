@@ -3047,9 +3047,11 @@ const NEEDS = {
   calin:    { kind: 'stroke', name: 'un câlin',     hint: 'Glissez le doigt sur le cochon.', tool: 'hand' },
   brossage: { kind: 'stroke', name: 'un brossage',  hint: 'Brossez le pelage : glissez le doigt dessus.', tool: 'brush' },
   litiere:  { kind: 'sweep',  name: 'la litière',   hint: 'Balayez les crottes du bout du doigt.', tool: 'broom' },
-  jeu:      { kind: 'tap',    name: 'jouer',        hint: 'Touchez la bulle : une balle à poursuivre !' }
+  jeu:      { kind: 'tap',    name: 'jouer',        hint: 'Touchez la bulle : une balle à poursuivre !' },
+  vitc:     { kind: 'vitc',   name: 'sa vitamine C', hint: 'Touchez la bulle : un morceau riche en vitamine C.' }
 };
 const NEED_KEYS = Object.keys(NEEDS);
+const VITC_RICH = ['poivron', 'persil', 'brocoli', 'coriandre']; /* riches en vitamine C : le cochon reçoit celui qu'il préfère, jamais celui qu'il déteste */
 // Poids des besoins selon le caractère.
 const NEED_W = {
   timide:   { foin: 4, legume: 3, calin: 3, brossage: 3, litiere: 2, jeu: 1 },
@@ -3131,6 +3133,7 @@ const CSP = (function () {
     c.ico.calin = ico(['.rr...rr.', 'rLRr.rRRr', 'rLRRRRRRr', 'rRRRRRRRr', '.rRRRRRr.', '..rRRRr..', '...rRr...', '....r....'], { r: 19, R: 28, L: 24 });
     c.ico.brossage = ico(['......bb.', '.....bBb.', '....bBb..', '.hhhhhb..', 'hhhhhhh..', 'wWwWwWw..', 'W.W.W.W..', '.........'], { h: 15, w: 5, W: 3, b: 14, B: 16 });
     c.ico.litiere = ico(['....b....', '....b....', '....b....', '....b....', '...yyy...', '..yYyYy..', '.yYyYyYy.', '.yyyyyyy.', '.y.y.y.y.'], { b: 14, y: 16, Y: 17 });
+    c.ico.vitc = ico(['..rrrrr..', '.ryyOyyr.', 'ryyyOyyyr', 'ryyyOyyyr', 'rOOOOOOOr', 'ryyyOyyyr', 'ryyyOyyyr', '.ryyOyyr.', '..rrrrr..'], { r: 20, y: 29, O: 21 });
     c.ico.jeu = ico(['..ooooo..', '.oaOaOao.', 'oaOaOaOao', 'oOaOaOaOo', 'oaOaOaOao', 'oOaOaOaOo', '.oaOaOao.', '..ooooo..'], { o: 15, a: 16, O: 17 });
     c.ico.boude = ico(['..ccc....', '.cCCCcc..', 'cCCCCCCc.', 'cCCCCCCCc', '.ccccccc.', '..d.d.d..', '.d.d.d...'], { c: 3, C: 4, d: 25 });
     // outils qui suivent le doigt
@@ -3175,7 +3178,8 @@ const Care = {
     const w = Object.assign({}, NEED_W[ch] || NEED_W.curieux), out = [], cnt = Math.min(this.dayShare(st, pig), (pig.age === 'bebe' || pig.age === 'senior') ? 2 : NEEDS_PER_DAY);
     if (pig.age === 'senior') delete w.jeu; // les sages préfèrent les gestes doux
     Season.weights(st, w); // la saison infléchit les envies
-    for (let i = 0; i < cnt && Object.keys(w).length; i++) { const k = wpick(rng, w); out.push(k); delete w[k]; }
+    if (cnt >= 2 && (st.day | 0) >= 2) out.push('vitc'); /* la vitamine C de chaque jour (dès le 2e : le tout premier matin reste simple) prend une des places : la tournée ne s'allonge pas */
+    for (let i = out.length; i < cnt && Object.keys(w).length; i++) { const k = wpick(rng, w); out.push(k); delete w[k]; }
     return out;
   },
   gen(st) {
@@ -3360,6 +3364,7 @@ const Care = {
     const k = nd.k, kind = NEEDS[k].kind;
     if (kind === 'tap') { if (k === 'foin') this.startHay(e); else this.startPlay(e); }
     else if (kind === 'veg') this.openTray(e);
+    else if (kind === 'vitc') this.startVitc(e);
     else { nd.pulse = 1.8; AUD.pop(); UI.toast('Une bulle !', NEEDS[k].hint, 'info'); if (k !== 'litiere') this.freeze(e); }
   },
   hayArt(k) { const s = CSP(); return s.hayK[k] || s.hay; },
@@ -3387,6 +3392,11 @@ const Care = {
     });
   },
   closeTray() { const t = this.tray; this.tray = null; if (t && t.e.cp && t.e.cp.kind === 'wait') { t.e.cp = null; entSet(t.e, 'idle', 0.4); } AUD.back(); },
+  startVitc(e) { // pas de plateau : on lui tend directement un légume riche en vitamine C, selon ses goûts
+    const pig = e.pig, v = VITC_RICH.indexOf(pig.fav) >= 0 ? pig.fav : (VITC_RICH.filter(k => k !== pig.hate)[((hash32(pig.id) >>> 2) + (GAME.state.day | 0)) % (VITC_RICH.length - (VITC_RICH.indexOf(pig.hate) >= 0 ? 1 : 0))]);
+    this.enter(e, { kind: 'veg', need: 'vitc', t: 0, v: v, vk: v === pig.fav ? 'fav' : 'ok', bites: 0, from: { x: e.x, y: e.y - 40 }, react: false });
+    AUD.pop();
+  },
   pickVeg(e, v, row) {
     const tr = this.tray; this.tray = null;
     const kind = v === e.pig.fav ? 'fav' : v === e.pig.hate ? 'hate' : 'ok';
@@ -3524,7 +3534,7 @@ const Care = {
         if (!pig.khate) { pig.khate = true; Save.dirty(); UI.toast('Pas fan…', nm + ' n’aime pas trop ' + VEG_ART[cp.v] + '.', 'info'); }
       }
       e.pose = 'stand'; e.f = 0;
-      if (cp.t > 2.7) { this.sulk(e); this.complete(e, 'legume', { bad: true }); }
+      if (cp.t > 2.7) { this.sulk(e); this.complete(e, cp.need || 'legume', { bad: true }); }
       return;
     }
     e.pose = 'eat'; e.f = (((T - 0.35) / 0.34) | 0) & 1;
@@ -3539,7 +3549,7 @@ const Care = {
         } else { AUD.purr(pig, 0.9, 0.05, e.x); FX.heart(e.x, e.y - 20); }
       }
       e.pose = 'stand'; e.f = 2;
-      if (T > 2.9) { const fav = cp.vk === 'fav'; this.complete(e, 'legume', { fav: fav }); if (fav) { entSet(e, 'popcorn', 12, { hops: 2, drx: 0, dry: 0 }); entEnter(e, env); } }
+      if (T > 2.9) { const fav = cp.vk === 'fav'; this.complete(e, cp.need || 'legume', { fav: fav }); if (fav) { entSet(e, 'popcorn', 12, { hops: 2, drx: 0, dry: 0 }); entEnter(e, env); } }
     }
   },
   playStep(e, cp, dt, env) {
@@ -3845,6 +3855,7 @@ const DECO_KEYS = Object.keys(DECO);
 
 // Premières fois : un message, une seule fois, quand le sujet apparaît.
 const HINTS = {
+  nouveau40: { t: 'Du nouveau au Clos', m: 'Mâles et femelles, vitamine C chaque matin, cartes légendaires, la maison.' },
   jour:     { t: 'La journée', m: 'Potager, courrier et marché sont ouverts. Passez au soir quand vous voulez.' },
   soir:     { t: 'Le soir', m: 'Tout s’apaise. C’est le bon moment pour observer les petites manies.' },
   potager:  { t: 'Le potager', m: 'Touchez une parcelle vide pour semer. Arrosez chaque jour : la récolte sera plus belle.' },
@@ -10105,6 +10116,7 @@ const UI = {
     AUD.init(); AUD.setOn(GAME.state.settings.sound); this.screen = 'play'; GAME.playing = true; AUD.pop();
     if (Save.notice) { this.toast('Sauvegarde', Save.notice); Save.notice = ''; }
     else if (GAME.state.play < 5) this.toast('Bienvenue au Clos', 'Les bulles disent ce dont les cochons ont besoin.', 'info');
+    { const st = GAME.state; st.hints = st.hints || {}; if (!st.hints.nouveau40) { if (st.play < 5 || st.day < 3) { st.hints.nouveau40 = 1; Save.dirty(); } else this.hintOnce('nouveau40'); } } /* une partie déjà bien avancée apprend la 4.0 une seule fois ; une partie neuve n'en a pas besoin */
     if (Life.nameless(GAME.state).length) Nurs.openBirth(null); // des petits attendent encore leur nom
   },
   rollGallery() {
@@ -10434,7 +10446,7 @@ const UI = {
     }
     FONT.draw(ctx, sv.ok ? 'Enregistré à ' + clockStr(sv.ok) : 'Pas encore enregistré', px + 12, y, 14, 1); y += 17;
     this.btn(ctx, 'reset', px + 12, y, pw - 24, 18, this.resetArm > 0 ? 'Sûr ? Toucher encore' : 'Nouvelle partie', 'set'); y += 26;
-    ctext(ctx, 'Version 3.8', px + (pw >> 1), y, 14); y += 16;
+    ctext(ctx, 'Version 4.0', px + (pw >> 1), y, 14); y += 16;
     this.btn(ctx, 'settings-close', px + (pw >> 1) - 30, y, 60, 18, 'Fermer', 'set');
   }
 };
